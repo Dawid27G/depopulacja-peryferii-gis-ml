@@ -8,7 +8,7 @@
 #  Wejście:  dataset.xlsx, dataset_demografia_depopulacja.xlsx, dml_panel_ml.csv,
 #            centroidy_powiatow.csv (kod_powiatu, lon, lat),
 #            powiaty.geojson + powiaty_mapowanie_kodow.csv (granice powiatów)
-#  Wyjście:  outputs/ (CSV, PNG, mapa HTML, wyniki_modeli.txt)
+#  Wyjście:  outputs/ (CSV, PNG, JSON symulatora)
 #
 #  install.packages(c("readxl","dplyr","tidyr","ggplot2","fixest","plm",
 #                     "xgboost","leaflet","htmlwidgets","sf"))
@@ -874,152 +874,6 @@ predykcja_fe <- function(train, test, cechy) {
   as.numeric(predict(model, newdata = test))
 }
 
-CELE_PROGNOZ <- c("dep", names(PREDYKTORY_PANEL))
-
-trenuj_xgb_cel <- function(d, cel, cechy) {
-  wymagane <- c(cel, cechy)
-  dane <- d %>%
-    filter(if_all(all_of(wymagane), ~ is.finite(.x)))
-  if (nrow(dane) < 100) {
-    stop("Za malo kompletnych obserwacji dla celu: ", cel,
-         " (n = ", nrow(dane), ").")
-  }
-  xgb.train(
-    params = XGB_MODEL_CONFIG$params,
-    data = xgb.DMatrix(as.matrix(dane[, cechy]), label = dane[[cel]]),
-    nrounds = XGB_MODEL_CONFIG$nrounds,
-    verbose = 0
-  )
-}
-
-ocena_xgb_wszystkich_cech <- function(panel, coords = NULL,
-                                      lata_testowe = 2019:2024) {
-  P <- przygotuj_dane_xgb_panel(panel, coords)
-  d <- P$d
-  cechy <- P$cechy
-  wyniki <- list()
-
-  for (rok_test in lata_testowe) {
-    train <- d %>% filter(rok < rok_test)
-    test <- d %>% filter(rok == rok_test)
-    if (nrow(train) == 0 || nrow(test) == 0) next
-
-    for (cel in CELE_PROGNOZ) {
-      dane_test <- test %>%
-        filter(is.finite(.data[[cel]]),
-               if_all(all_of(cechy), ~ is.finite(.x)))
-      if (nrow(dane_test) == 0) next
-      model <- trenuj_xgb_cel(train, cel, cechy)
-      pred <- as.numeric(predict(model, as.matrix(dane_test[, cechy])))
-      wyniki[[length(wyniki) + 1L]] <- data.frame(
-        rok = rok_test,
-        cel = cel,
-        n_test = nrow(dane_test),
-        rmse = rmse(dane_test[[cel]], pred),
-        mae = mean(abs(dane_test[[cel]] - pred)),
-        bias = mean(pred - dane_test[[cel]])
-      )
-    }
-  }
-
-  surowe <- bind_rows(wyniki)
-  podsumowanie <- surowe %>%
-    group_by(cel) %>%
-    summarise(
-      rmse_srednie = mean(rmse, na.rm = TRUE),
-      mae_srednie = mean(mae, na.rm = TRUE),
-      bias_sredni = mean(bias, na.rm = TRUE),
-      lata_testowe = n(),
-      .groups = "drop"
-    ) %>%
-    arrange(rmse_srednie)
-  attr(podsumowanie, "wyniki_roczne") <- surowe
-  podsumowanie
-}
-
-prognoza_cech_do_2030 <- function(panel, coords = NULL, rok_koncowy = 2030) {
-  P <- przygotuj_dane_xgb_panel(panel, coords)
-  d <- P$d
-  cechy <- P$cechy
-  rok_ostatni <- max(panel$rok, na.rm = TRUE)
-  if (rok_koncowy <= rok_ostatni) {
-    stop("Rok koncowy prognozy musi byc pozniejszy niz ostatni rok danych.")
-  }
-
-  modele <- setNames(lapply(CELE_PROGNOZ, function(cel)
-    trenuj_xgb_cel(d, cel, cechy)), CELE_PROGNOZ)
-  stany <- panel %>%
-    filter(rok == rok_ostatni) %>%
-    select(kod_powiatu, klasa, all_of(CELE_PROGNOZ),
-           all_of(cechy_statyczne(panel))) %>%
-    filter(if_all(all_of(CELE_PROGNOZ), ~ is.finite(.x)))
-  if (nrow(stany) == 0) {
-    stop("Brak kompletnych obserwacji dla ostatniego roku prognozy.")
-  }
-
-  poprzednie <- panel %>%
-    filter(rok == rok_ostatni - 1,
-           kod_powiatu %in% stany$kod_powiatu) %>%
-    select(kod_powiatu, all_of(CELE_PROGNOZ))
-  poprzednie <- stany %>%
-    select(kod_powiatu) %>%
-    left_join(poprzednie, by = "kod_powiatu")
-  poprzednie[CELE_PROGNOZ] <- lapply(poprzednie[CELE_PROGNOZ],
-                                     function(x) ifelse(is.finite(x), x, NA_real_))
-  poprzednie <- poprzednie %>%
-    mutate(across(all_of(CELE_PROGNOZ),
-                  ~ ifelse(is.na(.x), stany[[cur_column()]], .x)))
-
-  if (!is.null(coords)) {
-    stany <- stany %>%
-      left_join(coords %>% select(kod, x, y),
-                by = c("kod_powiatu" = "kod"))
-    bez_wspolrzednych <- !is.finite(stany$x) | !is.finite(stany$y)
-    if (any(bez_wspolrzednych)) {
-      message("Pomijam ", sum(bez_wspolrzednych),
-              " powiatow bez kompletnych wspolrzednych w prognozie cech.")
-      stany <- stany[!bez_wspolrzednych, , drop = FALSE]
-    }
-  } else {
-    stany$x <- 0
-    stany$y <- 0
-  }
-  if (nrow(stany) == 0) {
-    stop("Brak powiatow z kompletnymi danymi i wspolrzednymi do prognozy.")
-  }
-
-  wyniki <- list()
-  for (rok in seq.int(rok_ostatni + 1, rok_koncowy)) {
-    cechy_prog <- data.frame(
-      rok = rok,
-      x = stany$x,
-      y = stany$y,
-      dep_lag1 = stany$dep,
-      dep_lag2 = poprzednie$dep
-    )
-    for (nm in cechy_statyczne(stany)) cechy_prog[[nm]] <- stany[[nm]]
-    for (nm in names(PREDYKTORY_PANEL)) {
-      cechy_prog[[paste0(nm, "_lag1")]] <- stany[[nm]]
-      cechy_prog[[paste0(nm, "_lag2")]] <- poprzednie[[nm]]
-    }
-    cechy_prog <- cechy_prog[, cechy, drop = FALSE]
-
-    pred <- setNames(lapply(CELE_PROGNOZ, function(cel)
-      as.numeric(predict(modele[[cel]], as.matrix(cechy_prog)))),
-      CELE_PROGNOZ)
-    rok_wynik <- stany %>%
-      select(kod_powiatu, klasa) %>%
-      mutate(rok = rok)
-    for (cel in CELE_PROGNOZ) {
-      rok_wynik[[paste0("prognoza_", cel)]] <- pred[[cel]]
-    }
-    wyniki[[length(wyniki) + 1L]] <- rok_wynik
-    poprzednie <- stany %>% select(kod_powiatu, all_of(CELE_PROGNOZ))
-    for (cel in CELE_PROGNOZ) stany[[cel]] <- pred[[cel]]
-  }
-  bind_rows(wyniki)
-}
-
 ocena_modeli_panelowych <- function(panel, coords = NULL,
                                     lata_testowe = 2019:2024) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
@@ -1606,9 +1460,9 @@ ocena_xgb_przestrzennego <- function(panel, coords,
   tabela
 }
 
-kalibracja_przedzialow_xgb <- function(panel, coords = NULL,
-                                       lata_testowe = 2019:2024,
-                                       poziom = 0.90) {
+# Kwantyl 90% |błędu| XGBoost w walidacji kroczącej: szerokość przedziału
+# prognozy porównawczej XGBoost (poszerzana o sqrt(horyzontu)).
+q90_bledow_xgb <- function(panel, coords = NULL, lata_testowe = 2019:2024, poziom = 0.90) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- P$d
   bledy <- list()
@@ -1616,108 +1470,9 @@ kalibracja_przedzialow_xgb <- function(panel, coords = NULL,
     train <- d %>% filter(rok < rok_test)
     test <- d %>% filter(rok == rok_test)
     if (nrow(train) == 0 || nrow(test) == 0) next
-    pred <- predykcja_xgb(train, test, P$cechy)
-    bledy[[length(bledy) + 1L]] <- data.frame(
-      kod_powiatu = test$kod_powiatu,
-      rok = rok_test,
-      klasa = test$klasa,
-      dep = test$dep,
-      pred = pred,
-      blad_abs = abs(test$dep - pred)
-    )
+    bledy[[length(bledy) + 1L]] <- abs(test$dep - predykcja_xgb(train, test, P$cechy))
   }
-  bledy <- bind_rows(bledy)
-  if (nrow(bledy) == 0) stop("Brak bledow out-of-time do kalibracji.")
-  q <- function(x) unname(quantile(x, probs = poziom, na.rm = TRUE,
-                                    type = 8))
-  kalibratory <- bind_rows(
-    data.frame(grupa = "wszystkie", q90 = q(bledy$blad_abs),
-               n = nrow(bledy)),
-    bledy %>%
-      group_by(klasa) %>%
-      summarise(q90 = q(blad_abs), n = n(), .groups = "drop") %>%
-      rename(grupa = klasa)
-  )
-  bledy <- bledy %>%
-    mutate(
-      dolna = pred - q(blad_abs),
-      gorna = pred + q(blad_abs),
-      pokrycie = dep >= dolna & dep <= gorna
-    )
-  pokrycie <- bind_rows(
-    bledy %>%
-      summarise(grupa = "wszystkie", pokrycie = mean(pokrycie), n = n()),
-    bledy %>%
-      group_by(klasa) %>%
-      summarise(pokrycie = mean(pokrycie), n = n(), .groups = "drop") %>%
-      rename(grupa = klasa)
-  ) %>%
-    left_join(kalibratory, by = c("grupa", "n"))
-  list(
-    kalibratory = kalibratory,
-    pokrycie = pokrycie,
-    bledy = bledy
-  )
-}
-
-kalibracja_horyzontow_xgb <- function(panel, coords = NULL,
-                                      lata_kalibracyjne = 2016:2018,
-                                      lata_oceny = 2019:2021,
-                                      horyzonty = 1:3,
-                                      poziom = 0.90) {
-  P <- przygotuj_dane_xgb_panel(panel, coords)
-  d <- P$d
-  wyniki <- list()
-  lata_poczatkowe <- sort(unique(c(lata_kalibracyjne, lata_oceny)))
-  for (rok_start in lata_poczatkowe) {
-    train <- d %>% filter(rok <= rok_start)
-    if (nrow(train) == 0) next
-    model <- xgb.train(
-      params = XGB_MODEL_CONFIG$params,
-      data = xgb.DMatrix(as.matrix(train[, P$cechy]), label = train$dep),
-      nrounds = XGB_MODEL_CONFIG$nrounds,
-      verbose = 0
-    )
-    for (h in horyzonty) {
-      test <- d %>% filter(rok == rok_start + h)
-      if (nrow(test) == 0) next
-      pred <- as.numeric(predict(model, as.matrix(test[, P$cechy])))
-      wyniki[[length(wyniki) + 1L]] <- data.frame(
-        rok_start = rok_start,
-        horyzont = h,
-        zbior = if (rok_start %in% lata_kalibracyjne)
-          "kalibracja" else "ocena",
-        kod_powiatu = test$kod_powiatu,
-        klasa = test$klasa,
-        dep = test$dep,
-        pred = pred,
-        blad_abs = abs(test$dep - pred)
-      )
-    }
-  }
-  bledy <- bind_rows(wyniki)
-  if (nrow(bledy) == 0) {
-    stop("Brak danych do kalibracji wielohoryzontowej.")
-  }
-  q <- function(x) unname(quantile(x, probs = poziom, na.rm = TRUE,
-                                    type = 8))
-  kalibratory <- bledy %>%
-    filter(zbior == "kalibracja") %>%
-    group_by(horyzont, klasa) %>%
-    summarise(q90 = q(blad_abs), n = n(), .groups = "drop")
-  pokrycie <- bledy %>%
-    filter(zbior == "ocena") %>%
-    left_join(kalibratory, by = c("horyzont", "klasa")) %>%
-    mutate(pokrycie = abs(dep - pred) <= q90) %>%
-    group_by(horyzont, klasa) %>%
-    summarise(
-      pokrycie = mean(pokrycie),
-      q90 = first(q90),
-      n = n(),
-      .groups = "drop"
-    )
-  list(kalibratory = kalibratory, pokrycie = pokrycie,
-       bledy = bledy)
+  unname(quantile(unlist(bledy), probs = poziom, na.rm = TRUE, type = 8))
 }
 
 moran_i <- function(z, W, n_permutacji = 199, seed = 1) {
@@ -1800,82 +1555,6 @@ ocena_autokorelacji_przestrzennej <- function(panel, coords = NULL,
         p_reszty = diagnostyka_reszt$p_permutacyjne,
         n = diagnostyka_reszt$n
       )
-    }
-  }
-  bind_rows(wyniki)
-}
-
-lokalny_moran <- function(z, coords, W, n_permutacji = 99, seed = 1) {
-  z <- as.numeric(z)
-  if (length(z) != nrow(W) || any(!is.finite(z))) {
-    stop("Wektor lokalnego Moran's I nie pasuje do macierzy sasiedztwa.")
-  }
-  zstd <- (z - mean(z)) / sd(z)
-  lag_z <- as.numeric(W %*% zstd)
-  set.seed(seed)
-  wyniki <- lapply(seq_along(z), function(i) {
-    observed <- zstd[i] * lag_z[i]
-    # permutacja warunkowa: wartość w i stała, pozostałe tasowane
-    simulated <- replicate(n_permutacji, {
-      zp <- zstd
-      zp[-i] <- sample(zstd[-i])
-      zstd[i] * sum(W[i, ] * zp)
-    })
-    p <- (1 + sum(abs(simulated) >= abs(observed))) /
-      (n_permutacji + 1)
-    klaster <- if (p >= 0.05) {
-      "NS"
-    } else if (zstd[i] >= 0 && lag_z[i] >= 0) {
-      "High-High"
-    } else if (zstd[i] < 0 && lag_z[i] < 0) {
-      "Low-Low"
-    } else if (zstd[i] >= 0) {
-      "High-Low"
-    } else {
-      "Low-High"
-    }
-    data.frame(
-      kod_powiatu = coords$kod_powiatu[i],
-      x = coords$x[i],
-      y = coords$y[i],
-      wartosc = z[i],
-      moran_lokalny = observed,
-      p_permutacyjne = p,
-      klaster = klaster
-    )
-  })
-  bind_rows(wyniki)
-}
-
-diagnostyka_klastrow_lokalnych <- function(panel, coords,
-                                           predykcje,
-                                           n_permutacji = 99) {
-  if (is.null(coords)) {
-    stop("Diagnostyka lokalna wymaga centroidow_powiatow.csv.")
-  }
-  coords_d <- coords %>%
-    transmute(kod_powiatu = as.character(kod), x, y) %>%
-    distinct(kod_powiatu, .keep_all = TRUE) %>%
-    filter(kod_powiatu %in% predykcje$kod_powiatu) %>%
-    arrange(kod_powiatu)
-  W <- macierz_knn(coords_d, k = 8)
-  wyniki <- list()
-  for (rok in sort(unique(predykcje$rok))) {
-    for (model in unique(predykcje$model)) {
-      d <- predykcje %>%
-        filter(rok == !!rok, model == !!model) %>%
-        right_join(coords_d, by = "kod_powiatu") %>%
-        arrange(kod_powiatu)
-      if (any(!is.finite(d$dep)) || any(!is.finite(d$pred))) next
-      dla_celu <- lokalny_moran(
-        d$dep, coords_d, W, n_permutacji,
-        seed = 3000 + rok
-      ) %>% mutate(rok = rok, model = model, obiekt = "dep")
-      dla_reszt <- lokalny_moran(
-        d$dep - d$pred, coords_d, W, n_permutacji,
-        seed = 4000 + rok
-      ) %>% mutate(rok = rok, model = model, obiekt = "reszty")
-      wyniki[[length(wyniki) + 1L]] <- bind_rows(dla_celu, dla_reszt)
     }
   }
   bind_rows(wyniki)
@@ -2475,66 +2154,6 @@ mapy_statyczne <- function(granice, klasy, ranking, scen) {
     ggsave(file.path(OUT, "mapa_scenariusz_pakiet.png"), p3,
            width = 8, height = 6.5, dpi = 200)
   }
-}
-
-mapa_interaktywna_prognoz <- function(prognoza, ranking, granice) {
-  if (!requireNamespace("leaflet", quietly = TRUE) ||
-      !requireNamespace("htmlwidgets", quietly = TRUE)) {
-    stop("Mapa interaktywna wymaga pakietów 'leaflet' i 'htmlwidgets'.")
-  }
-  g <- sf::st_transform(granice, 4326)
-  szer <- prognoza %>%
-    select(kod_powiatu, rok, prognoza_zmiany_ludnosci_1000) %>%
-    pivot_wider(names_from = rok, values_from = prognoza_zmiany_ludnosci_1000,
-                names_prefix = "p_")
-  g <- merge(g, ranking %>% select(kod_powiatu, ranking_ryzyka,
-                                   skumulowana_zmiana_2025_2030_pct),
-             by = "kod_powiatu", all.x = TRUE)
-  g <- merge(g, szer, by = "kod_powiatu", all.x = TRUE)
-  lata <- sort(unique(prognoza$rok))
-
-  pal_rok <- leaflet::colorNumeric("RdBu", prognoza$prognoza_zmiany_ludnosci_1000,
-                                   na.color = "#e0e0e0")
-  pal_sk <- leaflet::colorNumeric("Reds", g$skumulowana_zmiana_2025_2030_pct,
-                                  reverse = TRUE, na.color = "#e0e0e0")
-  popup <- ifelse(
-    is.na(g$ranking_ryzyka),
-    paste0("<b>", g$nazwa, "</b><br>poza próbą peryferyjną"),
-    paste0("<b>", g$nazwa, "</b><br>Miejsce w rankingu ryzyka: ",
-           g$ranking_ryzyka,
-           "<br>Zmiana ludności 2025–2030: ",
-           sprintf("%.1f%%", g$skumulowana_zmiana_2025_2030_pct),
-           "<br>", vapply(seq_len(nrow(g)), function(i) paste(
-             sprintf("%d: %.1f‰", lata,
-                     unlist(sf::st_drop_geometry(g)[i, paste0("p_", lata)])),
-             collapse = "<br>"), character(1))))
-
-  m <- leaflet::leaflet(g) %>%
-    leaflet::addTiles() %>%   # OpenStreetMap (CartoDB wymaga dziś klucza API)
-    leaflet::addPolygons(
-      fillColor = ~pal_sk(skumulowana_zmiana_2025_2030_pct),
-      fillOpacity = 0.8, color = "white", weight = 0.5,
-      popup = popup, group = "2025–2030 łącznie [%]")
-  for (r in lata) {
-    m <- m %>% leaflet::addPolygons(
-      fillColor = pal_rok(g[[paste0("p_", r)]]),
-      fillOpacity = 0.8, color = "white", weight = 0.5,
-      popup = popup, group = paste0(r, " [‰]"))
-  }
-  m <- m %>%
-    leaflet::addLayersControl(
-      baseGroups = c("2025–2030 łącznie [%]", paste0(lata, " [‰]")),
-      options = leaflet::layersControlOptions(collapsed = FALSE)) %>%
-    leaflet::addLegend(pal = pal_sk, values = ~skumulowana_zmiana_2025_2030_pct,
-                       title = "Zmiana 2025–2030 [%]", position = "bottomleft") %>%
-    leaflet::addLegend(pal = pal_rok, values = prognoza$prognoza_zmiany_ludnosci_1000,
-                       title = "Zmiana roczna [‰]", position = "bottomright")
-
-  htmlwidgets::saveWidget(
-    m, file.path(OUT, "mapa_interaktywna_prognoz_2025_2030.html"),
-    selfcontained = TRUE
-  )
-  invisible(m)
 }
 
 uruchom_xgb_panel <- function(panel, coords = NULL) {
@@ -3809,45 +3428,6 @@ main <- function() {
             file.path(OUT, "wspolczynniki_regresji.csv"),
             row.names = FALSE, fileEncoding = "UTF-8")
 
-  nazwa <- function(cc) if (cc == "miasto") "miasto na prawach pow." else {
-    lab <- c(PREDYKTORY, PREDYKTORY_DEMOGRAFICZNE)
-    unname(lab[sub("_z$", "", cc)])
-  }
-  tab <- function(model, vars) {
-    beta <- coef(model)
-    pv <- pvalue(model)
-    vapply(vars, function(cc) {
-      if (!(cc %in% names(beta))) {
-        return(sprintf("%-22s%9s%8s", nazwa(cc), "NA", "NA"))
-      }
-      sprintf("%-22s%+9.3f%8.3f", nazwa(cc), beta[[cc]], pv[[cc]])
-    }, character(1))
-  }
-  hdr <- sprintf("%-22s%9s%8s", "predyktor", "beta", "p")
-
-  linie <- c(
-    sprintf("Panel po czyszczeniu: %d obserwacji | powiatów: %d | lata: %d-%d",
-            nrow(panel), n_distinct(panel$kod_powiatu),
-            min(panel$rok), max(panel$rok)),
-    sprintf("Klasyfikacja: indeks rdzeniowości ze średniej %d-%d, tercyle z %d powiatów",
-            min(LATA_BAZOWE), max(LATA_BAZOWE), nrow(klasy)),
-    sprintf("Regresja główna: %d obserwacji | powiatów: %d | lata: %d-%d | bez imputacji",
-            nrow(d), n_distinct(d$kod_powiatu), min(d$rok), max(d$rok)),
-    "Predyktory w regresji: wartości z roku t-1, standaryzowane (beta = efekt 1 SD).",
-    "=== 1. REGRESJA ŁĄCZNA (pooled OLS + FE lat, SE klastr. po powiecie) ===",
-    sprintf("R^2 = %.3f\n", r2(pooled, "r2")),
-    hdr, tab(pooled, zpreds),
-    "\n=== 2. PANEL FIXED EFFECTS (within: powiat + rok) ===",
-    sprintf("R^2 (within) = %.3f\n", r2(fe, "wr2")),
-    hdr, tab(fe, zpreds),
-    "\n=== 3. TEST HAUSMANA (FE vs RE) ===",
-    sprintf("chi2 = %.1f | df = %d | p = %.4f",
-            h$statistic, as.integer(h$parameter), h$p.value),
-    paste("Wniosek:", if (h$p.value < .05)
-      "p<0.05 -> wybieramy FE (model RE obciążony)." else
-        "brak podstaw do odrzucenia RE.")
-  )
-
   # ---- GW-XGBoost (wymaga współrzędnych centroidów powiatów) ----
   gw_importance_test <- NULL
   if (is.null(coords)) {
@@ -3869,17 +3449,6 @@ main <- function() {
               file.path(OUT, "gwxgb_lokalne_testy_permutacyjne.csv"),
               row.names = FALSE, fileEncoding = "UTF-8")
     wykresy_gw(loc, granice)
-
-    glob <- loc %>% group_by(cecha) %>%
-      summarise(m = mean(mean_abs_shap), .groups = "drop") %>% arrange(desc(m))
-    linie <- c(linie,
-      "\n=== 4. GW-XGBOOST (leave-location-out CV) ===",
-      sprintf("%-10s%10s", "k sąsiadów", "RMSE CV"),
-      sprintf("%-10s%10.4f", ifelse(is.finite(cv$k), cv$k, "global"), cv$rmse_cv),
-      sprintf("Wybrane pasmo: k = %d", k_op),
-      "\nŚrednia lokalna ważność cech (|SHAP|):",
-      sprintf("%-26s%8.4f", etykieta(glob$cecha), glob$m),
-      "\nTesty lokalne: zapisano delta RMSE, CI 95%, p permutacyjne i p FDR.")
   }
 
   # ---- Panelowy XGBoost: prognoza przyszłych lat ----
@@ -3888,12 +3457,6 @@ main <- function() {
             row.names = FALSE, fileEncoding = "UTF-8")
   write.csv(xgb_panel$predykcje, file.path(OUT, "xgb_panel_predykcje.csv"),
             row.names = FALSE, fileEncoding = "UTF-8")
-  ocena_xgb <- xgb_panel$ocena
-  linie <- c(linie,
-    "\n=== 5. PANELOWY XGBOOST (test czasowy: 2024+) ===",
-    "Model korzysta wyłącznie z opóźnień predyktorów i zmiennej zależnej.",
-    sprintf("%-20s RMSE: %.4f", ocena_xgb$model, ocena_xgb$rmse),
-    "Uwaga: pojedynczy rok testowy - miarodajne jest porównanie kroczące w sekcji 6.")
 
   # ---- Porównanie modeli na kolejnych, niewidzianych latach ----
   benchmark <- ocena_modeli_panelowych(panel, coords, lata_testowe = 2019:2024)
@@ -3951,35 +3514,11 @@ main <- function() {
     file.path(OUT, "walidacja_antyprzeuczeniowa_xgb_lata.csv"),
     row.names = FALSE, fileEncoding = "UTF-8"
   )
-  kalibracja <- kalibracja_przedzialow_xgb(
-    panel, coords, lata_testowe = 2019:2024, poziom = 0.90)
-  write.csv(kalibracja$kalibratory,
-            file.path(OUT, "kalibracja_przedzialow_xgb.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(kalibracja$pokrycie,
-            file.path(OUT, "pokrycie_przedzialow_xgb.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(kalibracja$bledy,
-            file.path(OUT, "bledy_kalibracji_xgb.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  kalibracja_h <- kalibracja_horyzontow_xgb(
-    panel, coords, lata_kalibracyjne = 2016:2018,
-    lata_oceny = 2019:2021,
-    horyzonty = 1:3, poziom = 0.90)
-  write.csv(kalibracja_h$kalibratory,
-            file.path(OUT, "kalibracja_horyzontow_xgb.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(kalibracja_h$pokrycie,
-            file.path(OUT, "pokrycie_horyzontow_xgb.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(kalibracja_h$bledy,
-            file.path(OUT, "bledy_horyzontow_xgb.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  q90_xgb <- q90_bledow_xgb(panel, coords, lata_testowe = 2019:2024, poziom = 0.90)
   if (is.null(coords)) {
     message("Brak centroidow - pomijam diagnostyke autokorelacji przestrzennej.")
     przestrzenna <- NULL
     przestrzenny_xgb <- NULL
-    klastry_lokalne <- NULL
   } else {
     przestrzenna <- ocena_autokorelacji_przestrzennej(
       panel, coords, lata_testowe = 2019:2024, k = 8,
@@ -3995,12 +3534,6 @@ main <- function() {
     write.csv(attr(przestrzenny_xgb, "wyniki_roczne"),
               file.path(OUT, "porownanie_xgb_przestrzenny_lata.csv"),
               row.names = FALSE, fileEncoding = "UTF-8")
-    klastry_lokalne <- diagnostyka_klastrow_lokalnych(
-      panel, coords, attr(przestrzenny_xgb, "predykcje"),
-      n_permutacji = 99)
-    write.csv(klastry_lokalne,
-              file.path(OUT, "klastry_lokalne_moran_xgb.csv"),
-              row.names = FALSE, fileEncoding = "UTF-8")
   }
   # ---- Test odporności: inne modele ML vs FE (przed prognozą - wybór modelu) ----
   por_ml <- porownanie_modeli_ml(panel, coords, sdm = cechy_sdm(panel_all, granice))
@@ -4010,7 +3543,6 @@ main <- function() {
   # q90 z błędów out-of-time danego modelu w walidacji kroczącej 2019-2024
   q90_prognozy <- unname(quantile(
     abs(pred_ml$dep - pred_ml$pred)[pred_ml$model == "Elastic net"], 0.9, type = 8))
-  q90_xgb <- kalibracja$kalibratory$q90[kalibracja$kalibratory$grupa == "wszystkie"]
   # przedziały prognozy głównej: kwantyle błędu według horyzontu
   kal_prog <- kalibracja_horyzontow_prognozy(panel, coords)
   write.csv(kal_prog$kwantyle, file.path(OUT, "kalibracja_horyzontow_prognozy.csv"),
@@ -4086,7 +3618,6 @@ main <- function() {
 
   # ---- Mapy GIS ----
   mapy_statyczne(granice, klasy, ranking_ryzyka, scen)
-  mapa_interaktywna_prognoz(prognoza, ranking_ryzyka, granice)
 
   # ---- Porównanie klas na wszystkich 380 powiatach ----
   por_klas <- porownanie_klas(panel_all, coords, granice)
@@ -4099,200 +3630,6 @@ main <- function() {
   wal_sp <- walidacja_przestrzenna(panel, coords, granice)
   typ_rozw <- typologia_rozwoju(panel_all, por_klas$prognoza, granice)
 
-  # ---- Osobne modele i prognozy dla każdej cechy ----
-  ocena_cech <- ocena_xgb_wszystkich_cech(panel, coords,
-                                          lata_testowe = 2019:2024)
-  write.csv(ocena_cech, file.path(OUT, "xgb_ocena_wszystkich_cech.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(attr(ocena_cech, "wyniki_roczne"),
-            file.path(OUT, "xgb_ocena_wszystkich_cech_lata.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  prognoza_cech <- prognoza_cech_do_2030(panel, coords, rok_koncowy = 2030)
-  write.csv(prognoza_cech, file.path(OUT, "prognoza_wszystkich_cech_do_2030.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  linie <- c(linie,
-    "\n=== 6. PORÓWNANIE MODELI (walidacja krocząca 2019-2024) ===",
-    "Niższy RMSE oznacza lepszą prognozę; ranking dotyczy średniej z lat testowych.",
-    sprintf("%-30s RMSE średnie | SD między latami", "model"),
-    sprintf("%-30s %12.4f | %8.4f",
-            benchmark$model, benchmark$rmse_srednie, benchmark$rmse_sd),
-    sprintf("Strojenie XGBoost: wybrany wariant = %s | RMSE walidacji strojenia = %.4f",
-            strojenie$wyniki$wariant[1],
-            strojenie$wyniki$rmse_walidacja[1]),
-    "\n=== 7. XGBOOST: MODEL DETERMINANTÓW ===",
-    "Model determinantów nie uzywa dep_lag ani salda migracji ani przyrostu naturalnego.",
-    sprintf("%-30s RMSE średnie (bez dep_lag)",
-            "model"),
-    sprintf("%-30s %11.4f",
-            warianty_xgb$model, warianty_xgb$rmse_srednie),
-    "\n=== 8. PERMUTATION IMPORTANCE XGBOOST ===",
-    "Delta RMSE jest liczona na testach 2019-2024 po przetasowaniu jednej cechy.",
-    "Wartości dodatnie oznaczają pogorszenie predykcji po usunięciu informacji cechy.",
-    sprintf(    "Najwazniejsza cecha strukturalna: %s (delta RMSE = %.4f)",
-            importance_xgb$cecha[which.max(importance_xgb$delta_rmse_srednia)],
-            max(importance_xgb$delta_rmse_srednia)),
-    "\n=== 9. WALIDACJA ANTYPRZEUCZENIOWA I AUC ===",
-    "Walidacja jest kroczaca ex ante: dla kazdego roku testowego model uczy sie tylko na latach wcześniejszych.",
-    "AUC dotyczy pomocniczej klasyfikacji: czy zmiana ludnosci w roku testowym bedzie ujemna.",
-    sprintf("RMSE train: %.4f | RMSE test: %.4f | luka RMSE: %.4f",
-            antyprzeuczenie$podsumowanie$rmse_train_srednie,
-            antyprzeuczenie$podsumowanie$rmse_test_srednie,
-            antyprzeuczenie$podsumowanie$luka_rmse_srednia),
-    sprintf("MAE train: %.4f | MAE test: %.4f | bias test: %.4f",
-            antyprzeuczenie$podsumowanie$mae_train_srednie,
-            antyprzeuczenie$podsumowanie$mae_test_srednie,
-            antyprzeuczenie$podsumowanie$bias_test_sredni),
-    sprintf("Odsetek obserwacji ze spadkiem ludności: %.1f%% (stąd wysoka accuracy 'za darmo')",
-            100 * antyprzeuczenie$podsumowanie$prevalence_srednia),
-    sprintf("AUC: %.4f | accuracy: %.4f | balanced acc.: %.4f | sensitivity: %.4f | specificity: %.4f | F1: %.4f",
-            antyprzeuczenie$podsumowanie$auc_srednie,
-            antyprzeuczenie$podsumowanie$accuracy_srednia,
-            antyprzeuczenie$podsumowanie$balanced_accuracy_srednia,
-            antyprzeuczenie$podsumowanie$sensitivity_srednia,
-            antyprzeuczenie$podsumowanie$specificity_srednia,
-            antyprzeuczenie$podsumowanie$f1_srednie),
-    "\n=== 10. KALIBRACJA PRZEDZIALOW PROGNOZY XGBOOST ===",
-    "Pokrycie jest sprawdzane na prognozach out-of-time 2019-2024.",
-    sprintf("Pokrycie globalne przedzialu 90%%: %.1f%%",
-            kalibracja$pokrycie$pokrycie[
-              kalibracja$pokrycie$grupa == "wszystkie"] * 100),
-    "Pokrycie wielohoryzontowe jest warunkowe na znanych opóźnionych cechach.",
-    sprintf("Pokrycie h=1: %.1f%% | h=2: %.1f%% | h=3: %.1f%%",
-            100 * mean(kalibracja_h$pokrycie$pokrycie[
-              kalibracja_h$pokrycie$horyzont == 1]),
-            100 * mean(kalibracja_h$pokrycie$pokrycie[
-              kalibracja_h$pokrycie$horyzont == 2]),
-            100 * mean(kalibracja_h$pokrycie$pokrycie[
-              kalibracja_h$pokrycie$horyzont == 3])),
-    "\n=== 11. AUTOKORELACJA PRZESTRZENNA RESZT XGBOOST ===",
-    "Moran I liczony dla k=8 najblizszych powiatow, test permutacyjny.",
-    "Istotne dodatnie Moran I reszt oznacza niewykorzystana strukture przestrzenna.",
-    if (is.null(przestrzenna)) {
-      "Brak centroidow: diagnostyka przestrzenna pominieta."
-    } else {
-      sprintf("Sredni Moran I reszt: %.4f | odsetek p<0.05: %.1f%%",
-              mean(przestrzenna$moran_reszty, na.rm = TRUE),
-              100 * mean(przestrzenna$p_reszty < 0.05, na.rm = TRUE))
-    },
-    "\n=== 12. XGBOOST PRZESTRZENNY: LAGI SASIEDZTWA ===",
-    "Model rozszerza cechy o wazone srednie opoznionych wartosci 8 sasiadow.",
-    if (is.null(przestrzenny_xgb)) {
-      "Brak centroidow: przestrzenny XGBoost pominiety."
-    } else {
-      paste(sprintf("%-30s %11.4f",
-                    przestrzenny_xgb$model,
-                    przestrzenny_xgb$rmse_srednie),
-            collapse = "\n")
-    },
-    "\n=== 13. LOKALNE KLASTRY MORAN'S I ===",
-    "Dla dep: HH = skupiska wysokiej zmiany/wzrostu, LL = skupiska niskiej zmiany (depopulacji).",
-    "HL/LH oznaczaja lokalne obserwacje odstajace; klasyfikacja przy p<0.05.",
-    if (is.null(klastry_lokalne)) {
-      "Brak centroidow: klastry lokalne pominiete."
-    } else {
-      paste(capture.output(print(
-        # klastry zmiennej dep są identyczne dla obu modeli - pokazujemy raz
-        klastry_lokalne %>%
-          filter(obiekt == "dep", p_permutacyjne < 0.05,
-                 model == "XGBoost bazowy") %>%
-          count(rok, klaster) %>%
-          pivot_wider(names_from = klaster, values_from = n, values_fill = 0)
-      )), collapse = "\n")
-    },
-    "\n=== 14. PROGNOZA DO 2030 (elastic net; XGBoost porównawczo) ===",
-    sprintf("Model główny: elastic net (alpha = %.1f), najlepszy w teście odporności (sekcja 15c).",
-            wynik_prognozy$model$alpha),
-    "Prognoza rekurencyjna: predyktory wg trendu z lat 2022-2024 (w granicach zakresu obserwowanego).",
-    "Porównanie z prognozą XGBoost:",
-    paste(capture.output(print(porownanie_prognoz, digits = 3)), collapse = "\n"),
-    sprintf("Przedziały 90%%: +/- %.2f promila x sqrt(horyzont), q90 z walidacji kroczącej.",
-            q90_prognozy),
-    sprintf("Liczba powiatów: %d | lata prognozy: %d-%d",
-            n_distinct(prognoza$kod_powiatu),
-            min(prognoza$rok), max(prognoza$rok)),
-    paste(capture.output(print(as.data.frame(
-      prognoza %>% group_by(rok) %>%
-        summarise(srednia = mean(prognoza_zmiany_ludnosci_1000),
-                  min = min(prognoza_zmiany_ludnosci_1000),
-                  max = max(prognoza_zmiany_ludnosci_1000), .groups = "drop")),
-      digits = 3)), collapse = "\n"),
-    sprintf("Średnia skumulowana zmiana ludności 2025-2030: %.2f%%",
-            mean(ranking_ryzyka$skumulowana_zmiana_2025_2030_pct)),
-    "\n=== 15. RANKING RYZYKA DEPOPULACJI DO 2030 ===",
-    "Ranking rosnąco według skumulowanej zmiany ludności 2025-2030 (%).",
-    sprintf("Powiatów w rankingu: %d", nrow(ranking_ryzyka)),
-    paste(capture.output(print(as.data.frame(
-      head(ranking_ryzyka %>%
-        select(ranking_ryzyka, nazwa_powiatu,
-               skumulowana_zmiana_2025_2030_pct, prognoza_2030), 10)),
-      digits = 3)), collapse = "\n"),
-    "\n=== 15a. SCENARIUSZE INTERWENCJI (model determinantów, bez dep_lag) ===",
-    "Efekt = różnica prognozowanej rocznej zmiany ludności [promile]; >0 = mniejsza depopulacja.",
-    "Odsetek z poprawą = powiaty z efektem > 0,05 promila.",
-    "Symulacja na modelu predykcyjnym - nie jest oszacowaniem efektu przyczynowego.",
-    paste(capture.output(print(as.data.frame(scen$podsumowanie), digits = 3)),
-          collapse = "\n"),
-    "\n=== 15b. PORÓWNANIE KLAS (wszystkie 380 powiatów) ===",
-    "Walidacja krocząca 2019-2024 na pełnym panelu, RMSE według klas:",
-    paste(capture.output(print(as.data.frame(
-      por_klas$ocena %>% select(klasa, model, rmse) %>%
-        pivot_wider(names_from = model, values_from = rmse)), digits = 3)),
-      collapse = "\n"),
-    "Prognoza 2025-2030 według klas:",
-    paste(capture.output(print(as.data.frame(por_klas$podsumowanie), digits = 3)),
-          collapse = "\n"),
-    "\n=== 15c. INNE MODELE ML vs FE (peryferie, walidacja krocząca 2019-2024) ===",
-    "DM = panelowy test Diebolda-Mariano vs FE (śr. różnica kwadratów błędów; <0 = lepszy od FE).",
-    "dm_p_holm = p po korekcie Holma na wielokrotne porównania (10 modeli vs FE).",
-    paste(capture.output(print(as.data.frame(por_ml), digits = 3)), collapse = "\n"),
-    "\n=== 15d. EKONOMETRIA PRZESTRZENNA (380 powiatów, sąsiedztwo graniczne) ===",
-    sprintf("Powiatów w zbalansowanym panelu: %d | średnio sąsiadów: %.2f",
-            sp$n_powiatow, sp$sasiedzi_sr),
-    "Testy LM (FE powiat + rok):",
-    paste(capture.output(print(as.data.frame(sp$lm), digits = 3)), collapse = "\n"),
-    "Moran I reszt FE (dwustronny):",
-    paste(capture.output(print(as.data.frame(sp$moran), digits = 3)), collapse = "\n"),
-    "Współczynniki FE / SAR / SEM:",
-    paste(capture.output(print(as.data.frame(
-      sp$wsp %>% mutate(b = sprintf("%+.3f%s", beta, ifelse(p < .05, "*", ""))) %>%
-        select(zmienna, model, b) %>%
-        pivot_wider(names_from = model, values_from = b)))), collapse = "\n"),
-    "Test Walda (czy SDM redukuje się do SAR):",
-    if (is.null(sp$wald)) "nie policzono" else
-      paste(capture.output(print(sp$wald, digits = 3)), collapse = "\n"),
-    "Efekty SAR i SDM (bezpośredni / pośredni-spillover / całkowity):",
-    if (is.null(sp$imp)) "nie policzono" else
-      paste(capture.output(print(as.data.frame(sp$imp), digits = 3)), collapse = "\n"),
-    "\n=== 15f. NIELINIOWOŚCI (ALE, model determinantów) ===",
-    "zakres_efektu = rozpiętość krzywej ALE [promile]; r2_liniowe < 0,9 = wyraźna nieliniowość.",
-    paste(capture.output(print(as.data.frame(nielin), digits = 3)), collapse = "\n"),
-    "\n=== 15g. WALIDACJA PRZESTRZENNO-CZASOWA (10 bloków przestrzennych) ===",
-    paste(capture.output(print(as.data.frame(
-      wal_sp %>% select(schemat, model, rmse) %>%
-        pivot_wider(names_from = schemat, values_from = rmse)), digits = 3)), collapse = "\n"),
-    "\n=== 15h. TYPOLOGIA ROZWOJU (380 powiatów) ===",
-    paste(capture.output(print(as.data.frame(
-      typ_rozw$tab %>% select(klasa, typ, n) %>%
-        pivot_wider(names_from = klasa, values_from = n)))), collapse = "\n"),
-    "\n=== 15e. PORÓWNANIE KLAS: FE według klas (beta standaryzowane, * p<0.05) ===",
-    paste(capture.output(print(as.data.frame(
-      por_klas$fe %>%
-        mutate(b = sprintf("%+.2f%s", beta, ifelse(p < .05, "*", ""))) %>%
-        select(zmienna, klasa, b) %>%
-        pivot_wider(names_from = klasa, values_from = b)))), collapse = "\n"),
-    "\n=== 16. OSOBNE PROGNOZY DLA KAŻDEJ CECHY ===",
-    "Każdy cel ma osobny model XGBoost i te same opóźnione informacje wejściowe.",
-    "RMSE/MAE są liczone na kolejnych latach niewidzianych podczas uczenia.",
-    sprintf("Najlepszy cel wg średniego RMSE: %s",
-            ocena_cech$cel[which.min(ocena_cech$rmse_srednie)]),
-    sprintf("Liczba celów: %d | plik: prognoza_wszystkich_cech_do_2030.csv",
-            nrow(ocena_cech)))
-
-  raport <- paste(unlist(linie), collapse = "\n")
-  cat(raport, "\n")
-  con <- file(file.path(OUT, "wyniki_modeli.txt"), open = "w", encoding = "UTF-8")
-  writeLines(raport, con)
-  close(con)
 }
 
 # Pełna analiza (ok. 50 min) startuje tylko przy URUCHOM_ANALIZE <- TRUE (góra pliku).

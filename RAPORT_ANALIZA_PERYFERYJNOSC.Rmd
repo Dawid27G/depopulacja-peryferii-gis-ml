@@ -24,9 +24,6 @@ bench     <- wcz("porownanie_modeli_panelowych.csv")
 det       <- wcz("porownanie_xgb_demograficzny_strukturalny.csv")
 strojenie <- wcz("strojenie_xgb_peryferie.csv")
 walid     <- wcz("walidacja_antyprzeuczeniowa_xgb.csv")
-pokr      <- wcz("pokrycie_przedzialow_xgb.csv")
-pokr_h    <- wcz("pokrycie_horyzontow_xgb.csv")
-kalibr    <- wcz("kalibracja_przedzialow_xgb.csv")
 imp       <- wcz("xgb_permutation_importance.csv")
 boot      <- wcz("xgb_importance_bootstrap.csv")
 cv_gw     <- wcz("gwxgb_cv_pasmo.csv")
@@ -50,7 +47,6 @@ int_okna  <- wcz("interakcje_pary_okna.csv")
 n_pow <- zakresy$powiaty[zakresy$zbior == "panel_clean"]
 rmse_m <- function(m) bench$rmse_srednie[bench$model == m]
 najlepszy <- bench$model[which.min(bench$rmse_srednie)]
-q90 <- kalibr$q90[kalibr$grupa == "wszystkie"]
 # liczby używane w tekście, liczone z wyników zamiast wpisywane ręcznie
 n_wszystkie <- nrow(klasy)
 n_modeli <- sum(wcz("porownanie_modeli_ml.csv")$model != "poprzedni rok")
@@ -124,7 +120,7 @@ Projekt łączy trzy elementy z tytułu:
    z modelu wybranego w porównaniu `r n_modeli` modeli (elastic net) i z walidacją ex ante na latach,
    których model nie widział.
 2. **GIS:** klasyfikacja przestrzenna `r n_wszystkie` powiatów, odległość od miast wojewódzkich, autokorelacja
-   przestrzenna (Moran I, LISA), lokalny model GW-XGBoost oraz mapy prognoz i scenariuszy.
+   przestrzenna (Moran I), lokalny model GW-XGBoost oraz mapy prognoz i scenariuszy.
 3. **Machine Learning a ekonometria:** XGBoost porównany z panelowym modelem efektów stałych (FE)
    w identycznym schemacie walidacji.
 
@@ -919,7 +915,6 @@ mapa(rk, "skumulowana_zmiana_2025_2030_pct", pal_r,
      "Zmiana ludności<br>2025–2030 [%]", wartosci_legendy = c(-lim_r, lim_r))
 ```
 
-Interaktywna mapa z prognozą dla każdego roku: [mapa_interaktywna_prognoz_2025_2030.html](outputs/mapa_interaktywna_prognoz_2025_2030.html)
 
 ```{r}
 kable(ranking %>% head(15) %>%
