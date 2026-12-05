@@ -1864,30 +1864,50 @@ diagnostyka_klastrow_lokalnych <- function(panel, coords,
 # L1 (lasso, selekcja cech) + L2 (ridge, stabilność przy skorelowanych
 # cechach). W teście odporności był jedynym modelem istotnie lepszym od FE,
 # dlatego to on generuje główną prognozę do 2030 r.
-# Dobór lambda i alpha bez mieszania lat: model uczony na latach uczących bez
-# ostatniego, wybór (alpha, lambda) minimalizujący RMSE na ostatnim roku
-# uczącym, a następnie ponowne dopasowanie na wszystkich latach uczących.
-ENET_ALPHA <- c(0.2, 0.5, 0.8, 1)   # gęstsza siatka seq(0,1,0.1) testowana: brak poprawy RMSE
+# Dobór alpha i lambda bez mieszania lat (walidacja krocząca wewnątrz danych
+# uczących): dla każdego z ENET_LATA_WALIDACJI ostatnich lat uczących model
+# uczy się na latach wcześniejszych i prognozuje ten rok. Wybieramy parę
+# (alpha, lambda) o najniższym średnim RMSE z tych lat, a potem dopasowujemy
+# model na wszystkich latach uczących. Średnia z 2-3 lat jest stabilniejsza
+# niż wynik jednego roku, na który mocno wpływają wstrząsy (COVID, uchodźcy).
+ENET_ALPHA <- c(0, 0.2, 0.5, 0.8, 1)   # 0 = ridge, 1 = lasso
+ENET_LATA_WALIDACJI <- 3               # ile ostatnich lat uczących służy do wyboru
+ENET_MIN_LAT_UCZACYCH <- 2             # rok walidacyjny wymaga co najmniej tylu lat wcześniej
 
+# Lata walidacyjne: ostatnie lata uczące, przed którymi są co najmniej
+# ENET_MIN_LAT_UCZACYCH lata danych (inaczej model nie miałby się na czym uczyć).
+enet_lata_walidacji <- function(lata) {
+  lata <- sort(unique(lata))
+  kandydaci <- tail(lata, ENET_LATA_WALIDACJI)
+  kandydaci[vapply(kandydaci, function(v) sum(lata < v) >= ENET_MIN_LAT_UCZACYCH, logical(1))]
+}
+
+# Średni RMSE każdej lambdy (ze wspólnej siatki) na latach walidacyjnych, dla jednego alpha.
+enet_rmse_siatki <- function(X, y, rok, alpha, lata_wal) {
+  siatka <- glmnet::glmnet(X, y, alpha = alpha)$lambda
+  rmse <- sapply(lata_wal, function(v) {
+    ucz <- rok < v; wal <- rok == v
+    m <- glmnet::glmnet(X[ucz, , drop = FALSE], y[ucz], alpha = alpha, lambda = siatka)
+    sqrt(colMeans((y[wal] - predict(m, X[wal, , drop = FALSE]))^2))
+  })
+  list(lambda = siatka, rmse = rowMeans(matrix(rmse, nrow = length(siatka))))
+}
+
+# Dopasowuje elastic net z alpha i lambda wybranymi walidacją kroczącą.
 enet_dopasuj <- function(train, cechy) {
   X <- as.matrix(train[, cechy]); y <- train$dep
-  ostatni <- max(train$rok)
-  wew <- train$rok < ostatni
-  najlepszy <- list(rmse = Inf)
-  if (sum(wew) > 50 && length(unique(train$rok)) >= 3) {
+  lata_wal <- enet_lata_walidacji(train$rok)
+  najlepszy <- list(rmse = Inf, alpha = 0.5, lambda = NULL)
+  if (length(lata_wal) > 0) {
     for (a in ENET_ALPHA) {
-      m <- glmnet::glmnet(X[wew, , drop = FALSE], y[wew], alpha = a)
-      P <- predict(m, X[!wew, , drop = FALSE])
-      r <- sqrt(colMeans((y[!wew] - P)^2))
-      if (min(r) < najlepszy$rmse)
-        najlepszy <- list(rmse = min(r), alpha = a, lambda = m$lambda[which.min(r)])
+      w <- enet_rmse_siatki(X, y, train$rok, a, lata_wal)
+      if (min(w$rmse) < najlepszy$rmse)
+        najlepszy <- list(rmse = min(w$rmse), alpha = a, lambda = w$lambda[which.min(w$rmse)])
     }
-  } else {
-    najlepszy <- list(alpha = 0.5, lambda = NULL)
   }
   m <- glmnet::glmnet(X, y, alpha = najlepszy$alpha)
   s <- if (is.null(najlepszy$lambda)) min(m$lambda) else najlepszy$lambda
-  list(model = m, s = s, alpha = najlepszy$alpha, cechy = cechy)
+  list(model = m, s = s, alpha = najlepszy$alpha, cechy = cechy, lata_walidacji = lata_wal)
 }
 
 enet_przewidz <- function(fit, dane) {
@@ -2935,7 +2955,7 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
   cfg_rf <- strojenie_rf(d, cechy_sr)
   cfg_grf <- strojenie_grf(d, cechy_sr)
   # alpha elastic net wybrana w oknie strojenia (tylko do raportu; w każdym
-  # oknie walidacji alpha i lambda dobierane są na ostatnim roku uczącym)
+  # oknie walidacji alpha i lambda dobierane są na 2-3 ostatnich latach uczących)
   en_s <- enet_dopasuj(d %>% filter(rok <= max(LATA_STROJENIA)), cechy_sr)
   strojenie_tab <- data.frame(
     model = c("XGBoost dostrojony", "Random Forest", "Geographical Random Forest",
@@ -2962,7 +2982,7 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
     as.numeric(predict(m, as.matrix(test[, cechy])))
   }
   pred_rf <- function(train, test, cechy) rf_dopasuj(train, test, cechy, cfg_rf)
-  # alpha i lambda dobierane na ostatnim roku uczącym (bez mieszania lat)
+  # alpha i lambda dobierane na 2-3 ostatnich latach uczących (bez mieszania lat)
   pred_enet <- function(train, test, cechy) enet_przewidz(enet_dopasuj(train, cechy), test)
   # Hybryda: progi z ALE wyznaczane na modelu determinantów (XGBoost) WYŁĄCZNIE
   # z lat uczących danego okna, dodane do elastic net jako cechy łamane.

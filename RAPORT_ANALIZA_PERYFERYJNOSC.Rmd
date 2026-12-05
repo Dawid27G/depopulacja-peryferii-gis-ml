@@ -266,8 +266,11 @@ Sprawdziliśmy więc szerokie spektrum modeli w **identycznej** walidacji krocz�
 **Strojenie hiperparametrów.** Żeby porównanie było uczciwe, każdy model z hiperparametrami został
 dostrojony w tym samym oknie walidacyjnym (lata 2017–2018, model uczony na latach wcześniejszych),
 czyli **przed** pierwszym rokiem testowym. Lata testowe 2019–2024 nie wpływają na wybór ustawień.
-Wyjątkiem jest elastic net, który ma tylko dwa hiperparametry. W każdym oknie walidacji kroczącej
-dobiera je na ostatnim roku uczącym, więc również bez dostępu do roku testowego. FE nie ma hiperparametrów.
+Wyjątkiem jest elastic net, który ma tylko dwa hiperparametry (α ∈ {0; 0,2; 0,5; 0,8; 1}, gdzie 0 to ridge,
+a 1 to lasso, oraz siła kary λ). W każdym oknie walidacji kroczącej dobiera je na średnim błędzie z 2–3 ostatnich
+lat uczących (każdy z nich prognozowany z lat wcześniejszych), więc również bez dostępu do roku testowego.
+Średnia z kilku lat jest stabilniejsza niż wynik jednego roku, na który mocno wpływają wstrząsy (COVID, uchodźcy).
+FE nie ma hiperparametrów.
 
 ```{r}
 str_ml <- wcz("strojenie_modeli_ml.csv")
@@ -281,10 +284,7 @@ kable(str_ml %>% transmute(Model = model, Metoda = metoda, `Liczba konfiguracji`
 domyślnych, Random Forest miał w latach testowych RMSE 2,188‰, Geographical RF 2,174‰, a MLP (siatka 12 konfiguracji) 2,254‰.
 Po strojeniu wyniki testowe są podobne albo nieco gorsze (tabela poniżej), mimo lepszego wyniku w oknie
 walidacyjnym. Dwa lata walidacji to za mało, żeby wiarygodnie dobrać ustawienia modeli drzewiastych, i to kolejny
-argument, że przy tej wielkości próby przewagę mają proste modele z regularyzacją. Dla elastic net
-sprawdziliśmy gęstszą siatkę α (0; 0,1; …; 1). Nie obniżyła błędu (2,068‰ wobec 2,065‰), więc pozostała
-siatka {0,2; 0,5; 0,8; 1}. Prognoza do 2030 r. z gęstszą siatką wynosiłaby −5,7% zamiast −5,3%, co
-pokazuje skalę niepewności związanej z samą specyfikacją modelu.
+argument, że przy tej wielkości próby przewagę mają proste modele z regularyzacją.
 
 Istotność różnic względem FE wyznacza panelowy test Diebolda-Mariano: regresja różnicy kwadratów
 błędów na stałą z SE klastrowanymi po powiecie (ujemna różnica oznacza model lepszy od FE).
@@ -858,8 +858,8 @@ pp_en <- pp[1, ]; pp_xg <- pp[2, ]
 
 **Model prognozy: elastic net.** W teście odporności (sekcja 4) miał najniższy średni błąd i był istotnie
 lepszy od FE. Wybraliśmy go jako najprostszy i najstabilniejszy z najlepszych modeli,
-a nie jako bezwzględnego zwycięzcę (sekcja 4). `r hp6 <- wcz("prognoza_dm_hybryda_vs_enet.csv"); if (hp6$srednia_roznica > 0 && hp6$p < .05) "Był też istotnie lepszy od swojej wersji z progami ALE." else ""` To on generuje mapę przyszłości. Hiperparametry (α, λ) dobierane są na ostatnim roku
-danych uczących, bez mieszania lat. Prognoza jest rekurencyjna: ścieżki predyktorów wyznacza trend
+a nie jako bezwzględnego zwycięzcę (sekcja 4). `r hp6 <- wcz("prognoza_dm_hybryda_vs_enet.csv"); if (hp6$srednia_roznica > 0 && hp6$p < .05) "Był też istotnie lepszy od swojej wersji z progami ALE." else ""` To on generuje mapę przyszłości. Hiperparametry (α, λ) dobierane są na średnim błędzie z 2–3 ostatnich
+lat danych uczących, bez mieszania lat. Prognoza jest rekurencyjna: ścieżki predyktorów wyznacza trend
 z lat 2022–2024, ograniczony do zakresu obserwowanego w danych, a średnia historyczna powiatu jest
 aktualizowana o kolejne prognozy. Przedział 90% to ±`r f2(pp_en$q90)`‰ × √horyzont, gdzie q90
 pochodzi z błędów elastic net w walidacji kroczącej 2019–2024.
@@ -1467,7 +1467,7 @@ Uzupełnienie tych danych (czas dojazdu z OSRM lub GTFS, UKE, BDL dla usług edu
 
 - Lata testowe 2019–2024 posłużyły też do wyboru modelu, więc jego błąd na tych latach jest lekko optymistyczny
   (zob. „Czy wybór modelu jest odporny?”, sekcja 4).
-- Część decyzji zapadła po obejrzeniu wyników: progi z addytywnego XGBoost, rezygnacja z interakcji, rzadsza siatka α.
+- Część decyzji zapadła po obejrzeniu wyników: progi z addytywnego XGBoost, rezygnacja z interakcji.
   Każda ma uzasadnienie i jest opisana, ale łącznie zwiększają ryzyko dopasowania analizy do danych.
 - Scenariusze pokazują zależności z danych, a nie skutki przyczynowe (np. ujemny „efekt” lekarzy).
 - Prognoza do 2030 r. zakłada, że cechy zmieniają się zgodnie z trendem z lat 2022–2024 i pozostają w zakresie
