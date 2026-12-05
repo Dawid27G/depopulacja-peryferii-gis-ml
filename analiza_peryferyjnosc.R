@@ -62,7 +62,7 @@ dir.create(OUT, recursive = TRUE, showWarnings = FALSE)
 # dataset.xlsx zawiera sztuczne duplikaty (błędne scalenie many-to-many):
 # pary (powiat, rok) powtarzają się 16 lub 32 razy. Zamiast keep='first'
 # agregujemy medianą w obrębie pary klucza (odporna na pojedyncze błędne rekordy).
-wczytaj_i_oczysc <- function() {
+wczytaj_i_oczysc <- function(korekta_jednoimiennych = TRUE) {
   eko  <- read_excel(file.path(UPLOADS, "dataset.xlsx")) %>%
     mutate(kod_powiatu = trimws(as.character(kod_powiatu)))
   demo <- read_excel(file.path(UPLOADS, "dataset_demografia_depopulacja.xlsx")) %>%
@@ -81,7 +81,7 @@ wczytaj_i_oczysc <- function() {
       .groups = "drop"
     )
 
-  czyste <- popraw_powiaty_jednoimienne(eko, czyste)
+  if (korekta_jednoimiennych) czyste <- popraw_powiaty_jednoimienne(eko, czyste)
 
   demo <- demo %>% select(-any_of(c("powiat", "miasto_na_prawach")))
   panel <- left_join(czyste, demo, by = KEY)
@@ -175,6 +175,29 @@ popraw_powiaty_jednoimienne <- function(eko, czyste) {
   out
 }
 
+# Ile powiatów zmieniło klasę peryferyjności dzięki korekcie powiatów
+# jednoimiennych: klasyfikację liczymy drugi raz na danych bez korekty
+# i porównujemy. Wynik trafia do raportu (sekcja 2).
+wplyw_korekty_na_klasy <- function(klasy, coords) {
+  panel_bez <- wzbogac_panel_ml(dodaj_zmienne(suppressMessages(
+    wczytaj_i_oczysc(korekta_jednoimiennych = FALSE))))
+  if (!is.null(coords)) {
+    panel_bez <- left_join(panel_bez, odleglosc_od_stolic(coords), by = "kod_powiatu")
+  }
+  klasy_bez <- sklasyfikuj_peryferyjnosc(panel_bez)
+  por <- inner_join(klasy %>% select(kod_powiatu, klasa),
+                    klasy_bez %>% select(kod_powiatu, klasa_bez = klasa), by = "kod_powiatu")
+  wynik <- data.frame(
+    powiaty = nrow(por),
+    zmiana_klasy = sum(por$klasa != por$klasa_bez),
+    peryferyjne = sum(por$klasa == "peryferyjne"),
+    weszly_do_peryferii = sum(por$klasa == "peryferyjne" & por$klasa_bez != "peryferyjne"),
+    wyszly_z_peryferii = sum(por$klasa != "peryferyjne" & por$klasa_bez == "peryferyjne"))
+  write.csv(wynik, file.path(OUT, "korekta_wplyw_na_klasy.csv"),
+            row.names = FALSE, fileEncoding = "UTF-8")
+  wynik
+}
+
 raport_jakosci_danych <- function(panel) {
   numeryczne <- names(panel)[vapply(panel, is.numeric, logical(1))]
   podsumowanie <- bind_rows(lapply(numeryczne, function(nm) {
@@ -247,7 +270,8 @@ wzbogac_panel_ml <- function(panel) {
 # ---------------------------------------------------------------------------
 # 2. ZMIENNE POCHODNE
 # ---------------------------------------------------------------------------
-# Próg rozbieżności bilansu ludności [‰]: 99% obserwacji ma |różnicę| < 3,7‰.
+# Próg rozbieżności bilansu ludności [‰]: powyżej typowych rozbieżności
+# (99. percentyl |różnicy| w próbie peryferyjnej jest niższy; wartość podaje raport).
 PROG_ARTEFAKTU <- 5
 
 dodaj_zmienne <- function(df) {
@@ -3738,6 +3762,7 @@ main <- function() {
   # Klasyfikację wyznaczamy na pełnym panelu (380 powiatów, lata bazowe),
   # a dalsze analizy prowadzimy dla najniższego tercyla rdzeniowości.
   klasy <- sklasyfikuj_peryferyjnosc(panel)
+  wplyw_korekty_na_klasy(klasy, coords)
   write.csv(klasy, file.path(OUT, "klasy_peryferyjnosci.csv"),
             row.names = FALSE, fileEncoding = "UTF-8")
   # Wartość zmiany ludności dla 2010 r. jest niespójna z szeregiem

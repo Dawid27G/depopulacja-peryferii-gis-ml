@@ -51,6 +51,14 @@ n_pow <- zakresy$powiaty[zakresy$zbior == "panel_clean"]
 rmse_m <- function(m) bench$rmse_srednie[bench$model == m]
 najlepszy <- bench$model[which.min(bench$rmse_srednie)]
 q90 <- kalibr$q90[kalibr$grupa == "wszystkie"]
+# liczby używane w tekście, liczone z wyników zamiast wpisywane ręcznie
+n_wszystkie <- nrow(klasy)
+n_modeli <- sum(wcz("porownanie_modeli_ml.csv")$model != "poprzedni rok")
+kor <- wcz("korekta_wplyw_na_klasy.csv")
+n_par <- length(unique(read.csv("korekta_powiaty_jednoimienne_bdl.csv", colClasses = "character")$kod_powiatu)) / 2
+pcl0 <- wcz("panel_clean.csv")
+q99_bilans <- quantile(abs(pcl0$dep_surowe - (pcl0$przyrost_naturalny_1000 + pcl0$saldo_migracji_1000)), 0.99, na.rm = TRUE)
+n_ucz_max <- zakresy$obserwacje[zakresy$zbior == "modele_panelowe_XGBoost"] - n_pow
 
 ETYK <- c(doch_wlasne_pc = "dochody własne pc", udzial_wyd_inwest = "udział wydatków inwestycyjnych",
           bezrobocie_rejestrowane = "bezrobocie rejestrowane", wage_rel = "płace względem kraju",
@@ -113,9 +121,9 @@ odpływem mieszkańców.
 Projekt łączy trzy elementy z tytułu:
 
 1. **Predykcja:** prognoza rocznej zmiany ludności powiatów peryferyjnych na lata 2025–2030,
-   z modelu wybranego w porównaniu 13 modeli (elastic net) i z walidacją ex ante na latach,
+   z modelu wybranego w porównaniu `r n_modeli` modeli (elastic net) i z walidacją ex ante na latach,
    których model nie widział.
-2. **GIS:** klasyfikacja przestrzenna 380 powiatów, odległość od miast wojewódzkich, autokorelacja
+2. **GIS:** klasyfikacja przestrzenna `r n_wszystkie` powiatów, odległość od miast wojewódzkich, autokorelacja
    przestrzenna (Moran I, LISA), lokalny model GW-XGBoost oraz mapy prognoz i scenariuszy.
 3. **Machine Learning a ekonometria:** XGBoost porównany z panelowym modelem efektów stałych (FE)
    w identycznym schemacie walidacji.
@@ -135,7 +143,7 @@ model, który odpowiada na nie najlepiej. Kluczowe wyniki sprawdzamy drugim mode
 
 Zmienna zależna: **roczna zmiana ludności na 1000 mieszkańców** (‰). Artefakty zmian granic administracyjnych
 wykrywamy z **bilansu ludności**: zmiana ludności powinna równać się przyrostowi naturalnemu plus saldu migracji.
-Gdy różnica przekracza 5‰ (99% obserwacji ma różnicę poniżej 3,7‰), ludność zmieniła się przez przesunięcie granic.
+Gdy różnica przekracza 5‰ (w próbie peryferyjnej 99% obserwacji ma różnicę poniżej `r f2(q99_bilans, 1)`‰), ludność zmieniła się przez przesunięcie granic.
 Wtedy zmianę ludności zastępujemy sumą składników. `r art <- wcz("panel_clean.csv"); if ("zmiana_granic" %in% names(art)) paste0("W próbie peryferyjnej takich obserwacji jest ", sum(art$zmiana_granic %in% c(TRUE, "TRUE") & art$rok >= 2011), ", głównie w 2015 r. (duże zmiany granic z 1 stycznia 2015 r.).") else ""`
 Wcześniej stosowaliśmy winsoryzację na 1. i 99. percentylu. Odrzuciliśmy ją, bo przycinała prawdziwe skrajne
 spadki ludności najbardziej wyludniających się powiatów (np. hajnowskiego i hrubieszowskiego), pomijała część
@@ -157,12 +165,12 @@ Klasyfikacja opiera się na okresie bazowym, a nie na roku 2024. Klasa z 2024 r.
 już skutki depopulacji, którą następnie modelujemy, czyli próba byłaby dobrana na podstawie wyniku.
 
 **Korekta powiatów jednoimiennych.** W źródłowym zbiorze dane o bezrobociu, płacach i podmiotach REGON
-zostały dołączone po nazwie powiatu, a nie po kodzie. 10 par powiatów o tej samej nazwie (np. brzeski
+zostały dołączone po nazwie powiatu, a nie po kodzie. `r n_par` par powiatów o tej samej nazwie (np. brzeski
 w opolskim i w małopolskim, tomaszowski w lubelskim i w łódzkim) dostało więc wartości obu powiatów naraz,
 a po agregacji ich średnią. Właściwe wartości ustaliliśmy na podstawie Banku Danych Lokalnych GUS
 (plik `korekta_powiaty_jednoimienne_bdl.csv`). Bezrobocie i płace z GUS są dokładnie równe jednej z dwóch
 wersji w zbiorze. Dla REGON wyższą wersję przypisujemy powiatowi, który według GUS ma więcej podmiotów.
-Korekta zmieniła klasę 14 z 380 powiatów, a w próbie peryferyjnej wymieniła 3 ze 127.
+Korekta zmieniła klasę `r kor$zmiana_klasy` z `r kor$powiaty` powiatów, a w próbie peryferyjnej wymieniła `r kor$weszly_do_peryferii` ze `r kor$peryferyjne`.
 
 ```{r}
 kl <- klasy %>% mutate(klasa_pl = factor(pl_klasa[klasa], levels = pl_klasa))
@@ -280,9 +288,11 @@ kable(str_ml %>% transmute(Model = model, Metoda = metoda, `Liczba konfiguracji`
                                                               f2(rmse_walidacja_2017_2018, 3))))
 ```
 
-**Czy strojenie coś zmieniło?** Nie zmieniło kolejności modeli. W poprzednim przebiegu, na ustawieniach
-domyślnych, Random Forest miał w latach testowych RMSE 2,188‰, Geographical RF 2,174‰, a MLP (siatka 12 konfiguracji) 2,254‰.
-Po strojeniu wyniki testowe są podobne albo nieco gorsze (tabela poniżej), mimo lepszego wyniku w oknie
+**Czy strojenie coś zmieniło?** Nie zmieniło kolejności modeli. We wcześniejszej wersji analizy, na ustawieniach
+domyślnych, Random Forest miał w latach testowych RMSE 2,188‰, Geographical RF 2,174‰, a MLP (siatka 12 konfiguracji) 2,254‰
+(wartości archiwalne: liczone na wcześniejszej wersji danych, przed korektą artefaktów i powiatów jednoimiennych,
+więc porównanie z obecnymi wynikami jest tylko orientacyjne).
+Po strojeniu wyniki testowe są podobne (tabela poniżej), mimo lepszego wyniku w oknie
 walidacyjnym. Dwa lata walidacji to za mało, żeby wiarygodnie dobrać ustawienia modeli drzewiastych, i to kolejny
 argument, że przy tej wielkości próby przewagę mają proste modele z regularyzacją.
 
@@ -347,7 +357,7 @@ xgb_p <- ml$dm_p_holm[ml$model == "XGBoost"]
 Lata testowe 2019–2024 posłużyły nie tylko do oceny modeli, ale też do **wyboru** modelu prognozy. Błąd
 zwycięzcy na tych samych latach jest więc lekko optymistyczny („klątwa zwycięzcy”). Korekta Holma ogranicza
 ten problem, ale go nie usuwa. Czystego zbioru, którego nikt nie oglądał, nie mamy, bo dane kończą się w 2024 r.
-Wybór sprawdziliśmy więc na dwa sposoby, korzystając z tych samych prognoz 13 modeli.
+Wybór sprawdziliśmy więc na dwa sposoby, korzystając z tych samych prognoz `r n_modeli` modeli.
 
 **1. Wybór zagnieżdżony w czasie.** W każdym roku wybieramy model o najniższym błędzie w **latach
 wcześniejszych** i sprawdzamy go w tym roku. Mierzymy w ten sposób jakość całej procedury „wybierz najlepszy
@@ -392,9 +402,9 @@ Sama reguła wyboru jest jednak mechaniczna.
 
 **Dlaczego nie da się rzetelnie uszeregować najlepszych modeli?**
 
-- **Mamy faktycznie 6 prób, a nie ok. 760 obserwacji.** W danym roku wszystkie powiaty dostają ten sam
+- **Mamy faktycznie 6 prób, a nie `r nrow(subset(pr_ml, model == "Elastic net"))` obserwacji.** W danym roku wszystkie powiaty dostają ten sam
   wstrząs (2020–2021 COVID, 2022 napływ uchodźców z Ukrainy), więc ich błędy są silnie powiązane.
-  Statystycznie mamy bliżej 6 niezależnych prób niż 762.
+  Statystycznie mamy bliżej 6 niezależnych prób niż `r nrow(subset(pr_ml, model == "Elastic net"))`.
 - **Różnice między najlepszymi modelami są małe w porównaniu z wahaniami między latami.** Między
   czołowymi modelami różnice wynoszą setne części promila, a błąd tego samego modelu zmienia się między latami
   o kilka dziesiątych.
@@ -403,17 +413,17 @@ Sama reguła wyboru jest jednak mechaniczna.
 
 **Wniosek:** najmocniejszy wynik to **przewaga elastic net nad panelowym modelem FE**: istotna w pełnym okresie 2019–2024
 (test DM z korektą Holma), a na odłożonych latach 2023–2024 `r if (t_ho$srednia_roznica < 0 && t_ho$p < .05) "również istotna" else if (t_ho$srednia_roznica < 0) "w tym samym kierunku, choć przy dwóch latach nieistotna" else if (t_ho$p < .05) "odwrotna: w tych dwóch latach elastic net jest istotnie gorszy od FE" else "niepotwierdzona"`.
-Nieodporna jest teza, że elastic net jest „najlepszym z 13 modeli”.
+Nieodporna jest teza, że elastic net jest „najlepszym z `r n_modeli` modeli”.
 Między czołowymi modelami różnice są mniejsze niż wpływ wstrząsów rocznych. Elastic net wybraliśmy jako
 prosty model o najniższym średnim błędzie w całym okresie 2019–2024, istotnie lepszy od FE, a nie jako
 model lepszy w każdym roku. Pełną weryfikację dadzą dopiero kolejne lata danych GUS
 (2025 i następne).
 
-**Interpretacja:** w panelu 127 powiatów (ok. 1000 obserwacji uczących) przewidywalna część depopulacji
+**Interpretacja:** w panelu `r n_pow` powiatów (do `r n_ucz_max` obserwacji uczących) przewidywalna część depopulacji
 to bezwładność trendu i struktura wieku, a obie zależności są w przybliżeniu liniowe. Dodatkowa
 złożoność modelu nie daje informacji, której nie ma w danych. Wynik „ekonometria nie przegrywa
 z ML” nie świadczy o błędzie w analizie, tylko jest jej rzetelnym wnioskiem. Przewaga ML pojawia się
-dopiero przy większej i bardziej zróżnicowanej próbie (380 powiatów, sekcja 7).
+dopiero przy większej i bardziej zróżnicowanej próbie (`r n_wszystkie` powiatów, sekcja 7).
 
 Uwaga: średni RMSE liczony z lat i test DM (liczony na pojedynczych obserwacjach) mogą dawać różną
 kolejność. Przykładem jest XGBoost within, który ma niski średni RMSE, ale jeden bardzo słaby rok.
@@ -434,7 +444,8 @@ dla progów wykrytych przez XGBoost (krzywe ALE). Progi wyznaczamy w każdym okn
 uczących**, więc ocena jest ex ante.
 
 **Strojenie XGBoost w modelu determinantów.** W pierwszej wersji projektu XGBoost determinantów używał
-ustawień dobranych dla modelu prognostycznego (drzewa o głębokości 1) i miał RMSE 2,571‰. To było nieuczciwe
+ustawień dobranych dla modelu prognostycznego (drzewa o głębokości 1) i miał RMSE 2,571‰ (wartość archiwalna,
+liczona na wcześniejszej wersji danych). To było nieuczciwe
 wobec XGBoost: w modelu prognostycznym dominuje bezwładność zmiany ludności, a bez niej optymalne drzewa mogą być
 inne. Dlatego model determinantów ma **osobny random search**: 200 losowych konfiguracji, w tym głębokość drzew
 1–6, eta 0,005–0,1, min_child_weight 1–50, subsample 0,5–1, colsample_bytree 0,1–1, lambda 0,01–50, alpha i gamma.
@@ -455,7 +466,7 @@ kable(bind_rows(fmt_cfg(head(st_det, 5)) %>% mutate(Rola = c("XGBoost determinan
 ```
 
 Strojenie wybrało drzewa o głębokości `r st_det$max_depth[1]`. W latach testowych 2019–2024 XGBoost determinantów
-ma teraz RMSE `r f2(det_x, 3)`‰ zamiast 2,571‰. Elastic net ma `r f2(det_e, 3)`‰, `r if (det_x > det_e) "więc strojenie wyraźnie zmniejszyło przewagę modelu liniowego, ale jej nie zniosło" else "więc po strojeniu XGBoost ma niższy średni błąd niż model liniowy"`.
+ma teraz RMSE `r f2(det_x, 3)`‰ (wcześniej, na innej wersji danych, 2,571‰). Elastic net ma `r f2(det_e, 3)`‰, `r if (det_x > det_e) "więc strojenie wyraźnie zmniejszyło przewagę modelu liniowego, ale jej nie zniosło" else "więc po strojeniu XGBoost ma niższy średni błąd niż model liniowy"`.
 
 **Z którego XGBoost liczymy progi?** Progi trafiają do hybrydy, czyli modelu **addytywnego**: każda cecha
 wchodzi do niego osobnym członem, bez interakcji. Wyznaczamy je więc z najlepszej konfiguracji **addytywnej**
@@ -1100,7 +1111,7 @@ s_dost <- scen %>% filter(grepl("dostępność", scenariusz))
 Poprawa dostępności daje średnio `r f2(s_dost$sredni_efekt_1000_rocznie, 2)`‰ rocznie (maksymalnie `r f2(s_dost$max_efekt, 2)`‰).
 Jej efekt zależy od położenia powiatu względem progu ok. `r f2(nod$prog, 0)` km (zob. kontrolę odporności poniżej).
 Pakiet łączny daje `r f2(scen$sredni_efekt_1000_rocznie[scen$scenariusz == "pakiet łączny"], 2)`‰ rocznie. Przy obecnym tempie
-ubytku ok. 7,5‰ rocznie (mediana peryferii w 2024 r.) hamuje to depopulację, ale jej nie odwraca.
+ubytku ok. `r f2(-k_trend$mediana_dep[k_trend$klasa == "peryferyjne" & k_trend$rok == 2024], 1)`‰ rocznie (mediana peryferii w 2024 r.) hamuje to depopulację, ale jej nie odwraca.
 
 **Czy te efekty są istotne?** Elastic net nie daje klasycznych p-wartości, bo kara ściąga współczynniki
 do zera. Dlatego stosujemy **bootstrap blokowy po powiatach**: losujemy powiaty ze zwracaniem (każdy z całą
@@ -1432,8 +1443,8 @@ przy kontroli struktury wieku. Nie oznaczają, że interwencja szkodzi.
 
 ## 9. Wnioski i rekomendacje
 
-1. **Depopulacja peryferii jest trwała i przyspiesza.** Mediana zmiany ludności spadła z ok. −2‰ (2011)
-   do ok. −7,5‰ (2024), a prognoza wskazuje dalszy ubytek do 2030 r.
+1. **Depopulacja peryferii jest trwała i przyspiesza.** Mediana zmiany ludności spadła z ok. −`r f2(-k_trend$mediana_dep[k_trend$klasa == "peryferyjne" & k_trend$rok == 2011], 1)`‰ (2011)
+   do ok. −`r f2(-k_trend$mediana_dep[k_trend$klasa == "peryferyjne" & k_trend$rok == 2024], 1)`‰ (2024), a prognoza wskazuje dalszy ubytek do 2030 r.
 2. **Starzenie się ludności jest najsilniejszym czynnikiem lokalnym** w FE, XGBoost i GW-XGBoost:
    starszy powiat traci ludność szybciej niż jego sąsiedzi. Model Durbina (SDM) pokazuje jednak,
    że w ujęciu regionalnym (efekt bezpośredni + pośredni) efekt starzenia jest nieistotny.
@@ -1446,11 +1457,11 @@ przy kontroli struktury wieku. Nie oznaczają, że interwencja szkodzi.
    a prosty model z niego korzysta.
    Peryferie z najwyższym ryzykiem tworzą zwarte pasy wzdłuż wschodniej granicy
    (Lubelskie, Podlaskie, Warmińsko-Mazurskie).
-4. **ML a ekonometria:** na samych peryferiach (127 powiatów) żaden model drzewiasty, geograficzny
+4. **ML a ekonometria:** na samych peryferiach (`r n_pow` powiatów) żaden model drzewiasty, geograficzny
    (w tym XGBoost z cechami SDM) ani sieć neuronowa nie jest istotnie lepszy od FE (test Diebolda-Mariano
-   z korektą Holma, 13 modeli). Istotnie lepsza jest tylko regresja regularyzowana (`r naj_ml`), która
+   z korektą Holma, `r n_modeli` modeli). Istotnie lepsza jest tylko regresja regularyzowana (`r naj_ml`), która
    dlatego generuje mapę przyszłości`r if (t_ho$srednia_roznica > 0 && t_ho$p < .05) ", choć na odłożonych latach 2023–2024 była istotnie gorsza od FE (sekcja 4)" else ""`. Prognoza XGBoost daje niemal ten sam ranking powiatów
-   (korelacja `r f2(pp_en$korelacja_spearmana_rankingow, 2)`). Na pełnym panelu 380 powiatów modele ML
+   (korelacja `r f2(pp_en$korelacja_spearmana_rankingow, 2)`). Na pełnym panelu `r n_wszystkie` powiatów modele ML
    wyraźniej przewyższają FE: złożoność ML opłaca się dopiero przy większej próbie.
 5. **Liczy się sąsiedztwo:** testy LM odrzucają brak zależności przestrzennej, a test Walda wskazuje
    model Durbina (SDM). Ujemne opóźnienie przestrzenne oznacza, że sąsiednie powiaty „konkurują”
@@ -1527,7 +1538,7 @@ wersji raportu (po korekcie powiatów jednoimiennych).
 
 | Zmiana | Uzasadnienie | Wpływ na wyniki |
 |---|---|---|
-| Korekta powiatów jednoimiennych (sekcja 2) | dane 20 powiatów były uśrednione z danymi ich imienników | 14 powiatów zmieniło klasę, 3 ze 127 wymieniły się w próbie peryferyjnej |
+| Korekta powiatów jednoimiennych (sekcja 2) | dane `r 2 * n_par` powiatów były uśrednione z danymi ich imienników | `r kor$zmiana_klasy` powiatów zmieniło klasę, `r kor$weszly_do_peryferii` ze `r kor$peryferyjne` wymieniły się w próbie peryferyjnej |
 | Średnia historyczna zmiany ludności liczona od 2014 r. | w latach 2011–2013 brak salda migracji, więc nie da się tam wykryć artefaktów zmian granic | modele uczą się od 2015 r.; błąd elastic net nieco wyższy |
 | Dobór α i λ elastic net na średnim błędzie z 2–3 ostatnich lat uczących, α = 0 w siatce | wybór na jednym roku jest bardzo wrażliwy na wstrząsy roczne | RMSE elastic net 2019–2024: 1,985‰ przed, `r f2(ml$rmse_srednie[ml$model == "Elastic net"], 3)`‰ teraz; wyraźnie gorszy wynik w 2023 r. |
 | Przedziały prognozy z kalibracji według horyzontu zamiast ±q90 × √h | wcześniejszy wzór był przybliżeniem, a nowe przedziały są zmierzone tą samą procedurą co prognoza | szersze dla 2–4 lat, węższe dla 5–6 lat; ujawniony optymizm prognoz długoterminowych |
