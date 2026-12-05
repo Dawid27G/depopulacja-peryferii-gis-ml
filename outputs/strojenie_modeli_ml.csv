@@ -1,6 +1,6 @@
 "model","metoda","konfiguracje","wybrane","rmse_walidacja_2017_2018"
-"XGBoost dostrojony","random search","200","max_depth=3, eta=0.0891, min_child_weight=2.40, subsample=0.51, colsample=0.47, lambda=0.347, alpha=0.098, gamma=0.54, nrounds=50",2.01685755999282
-"Random Forest","random search","20","mtry=11, min.node.size=20, sample.fraction=0.82",1.95157454638149
-"Geographical Random Forest","random search","10","k=50 sąsiadów, waga lokalna=0.25, min.node.size=3",1.9728356802062
-"Sieć neuronowa MLP","random search","20","neurony=9, decay=4.4",2.07625353851923
-"Elastic net","siatka α × pełna ścieżka λ","4 × ok. 100","alpha=0.2, lambda=0.8405",NA
+"XGBoost dostrojony","random search","200","max_depth=4, eta=0.0521, min_child_weight=1.04, subsample=0.74, colsample=0.20, lambda=0.018, alpha=0.015, gamma=0.00, nrounds=143",1.9960112981702
+"Random Forest","random search","20","mtry=18, min.node.size=10, sample.fraction=0.70",1.94460133214454
+"Geographical Random Forest","random search","10","k=50 sąsiadów, waga lokalna=0.25, min.node.size=3",1.97151766556216
+"Sieć neuronowa MLP","random search","20","neurony=9, decay=4.4",2.05238135067591
+"Elastic net","siatka α × pełna ścieżka λ","4 × ok. 100","alpha=0.2, lambda=0.7788",NA

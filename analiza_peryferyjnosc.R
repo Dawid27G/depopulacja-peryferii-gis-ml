@@ -13,6 +13,26 @@
 #  install.packages(c("readxl","dplyr","tidyr","ggplot2","fixest","plm",
 #                     "xgboost","leaflet","htmlwidgets","sf"))
 # =============================================================================
+
+# Brakujące pakiety instalujemy automatycznie (lista jak w PAKIETY_R.txt).
+POTRZEBNE_PAKIETY <- c("dplyr", "fixest", "ggplot2", "glmnet", "htmltools", "htmlwidgets",
+                       "jsonlite", "knitr", "leaflet", "nnet", "plm", "plotly", "ranger",
+                       "readxl", "rmarkdown", "sf", "spatialreg", "spdep", "splm", "tidyr",
+                       "xgboost", "rstudioapi")
+brakujace <- POTRZEBNE_PAKIETY[!vapply(POTRZEBNE_PAKIETY, requireNamespace, logical(1), quietly = TRUE)]
+if (length(brakujace) > 0) {
+  message("Instaluję brakujące pakiety: ", paste(brakujace, collapse = ", "))
+  install.packages(brakujace, repos = "https://cloud.r-project.org")
+}
+
+# W RStudio ustawiamy folder roboczy na folder z tym skryptem, żeby ścieżki
+# względne (dataset.xlsx, outputs/) działały niezależnie od tego, jak go uruchomiono.
+if (interactive() && requireNamespace("rstudioapi", quietly = TRUE) &&
+    rstudioapi::isAvailable()) {
+  sciezka_skryptu <- tryCatch(rstudioapi::getSourceEditorContext()$path, error = function(e) "")
+  if (nzchar(sciezka_skryptu)) setwd(dirname(sciezka_skryptu))
+}
+
 suppressPackageStartupMessages({
   library(readxl)
   library(dplyr)
@@ -57,6 +77,8 @@ wczytaj_i_oczysc <- function() {
       .groups = "drop"
     )
 
+  czyste <- popraw_powiaty_jednoimienne(eko, czyste)
+
   demo <- demo %>% select(-any_of(c("powiat", "miasto_na_prawach")))
   panel <- left_join(czyste, demo, by = KEY)
   panel %>%
@@ -74,6 +96,79 @@ wczytaj_i_oczysc <- function() {
       bezrobocie_rejestrowane = if_else(
         bezrobocie_rejestrowane >= 0, bezrobocie_rejestrowane, NA_real_)
     )
+}
+
+# Powiaty jednoimienne (10 par, np. brzeski opolski i brzeski małopolski).
+# W dataset.xlsx dane rynku pracy, płac i REGON zostały do nich dołączone po
+# NAZWIE powiatu, więc każdy z pary dostał wiersze obu powiatów po połowie.
+# Mediana z takiej grupy to średnia dwóch powiatów: jeden ma wartość zawyżoną,
+# drugi zaniżoną. Prawdziwe wartości pobraliśmy z BDL GUS (API, zmienne:
+# 60270 stopa bezrobocia rejestrowanego, 64429 wynagrodzenia w relacji do
+# średniej krajowej, 60530 podmioty REGON na 10 tys. ludności) do pliku
+# korekta_powiaty_jednoimienne_bdl.csv i wybieramy z dwóch wersji tę właściwą:
+#  - bezrobocie i płace: wersja równa wartości z GUS (zgodność co do 0,1);
+#  - REGON: kolumna w dataset.xlsx obejmuje część podmiotów, więc nie jest
+#    równa wskaźnikowi GUS; wyższą wersję dostaje powiat, który według GUS ma
+#    więcej podmiotów (odwrotne przypisanie dawałoby nierealne proporcje).
+# Pozostałe pomieszane kolumny (sekcje PKD, jednostki nowo zarejestrowane)
+# nie są używane w analizie.
+popraw_powiaty_jednoimienne <- function(eko, czyste) {
+  plik <- file.path(UPLOADS, "korekta_powiaty_jednoimienne_bdl.csv")
+  if (!file.exists(plik)) {
+    warning("Brak pliku korekta_powiaty_jednoimienne_bdl.csv: dane 20 powiatów ",
+            "jednoimiennych pozostają uśrednione.")
+    return(czyste)
+  }
+  gus <- read.csv(plik, colClasses = c(kod_powiatu = "character"))
+  regon <- "podmioty_gospodarki_narodowej_wpisane_do_rejestru_regon_razem"
+  wage  <- "wynagrodzenie_brutto_relacja_do_sredniej_krajowej.x"
+  wersje <- function(x) sort(unique(x[is.finite(x)]))
+  najblizsza <- function(x, ref) {
+    w <- wersje(x)
+    if (length(w) == 0 || is.na(ref)) return(NA_real_)
+    w[which.min(abs(w - ref))]
+  }
+
+  pop <- eko %>%
+    filter(kod_powiatu %in% gus$kod_powiatu) %>%
+    group_by(kod_powiatu, rok, powiat) %>%
+    summarise(
+      bez_ok   = najblizsza(bezrobocie_rejestrowane,
+                            gus$bezrobocie_rejestrowane[gus$kod_powiatu == first(kod_powiatu) &
+                                                          gus$rok == first(rok)][1]),
+      wage_ok  = najblizsza(.data[[wage]],
+                            gus$wynagrodzenie_relacja_kraj[gus$kod_powiatu == first(kod_powiatu) &
+                                                             gus$rok == first(rok)][1]),
+      regon_lo = if (length(wersje(.data[[regon]])) > 0) min(wersje(.data[[regon]])) else NA_real_,
+      regon_hi = if (length(wersje(.data[[regon]])) > 0) max(wersje(.data[[regon]])) else NA_real_,
+      ludnosc  = median(ludnosc, na.rm = TRUE),
+      .groups = "drop"
+    ) %>%
+    left_join(gus %>% select(kod_powiatu, rok, podmioty_regon_10tys), by = KEY) %>%
+    mutate(regon_gus = podmioty_regon_10tys * ludnosc / 1e4) %>%
+    group_by(powiat, rok) %>%
+    mutate(regon_ok = ifelse(regon_gus == max(regon_gus), regon_hi, regon_lo)) %>%
+    ungroup()
+
+  # kontrola: bezrobocie i płace z GUS muszą być jedną z dwóch wersji
+  sprawdz <- eko %>% filter(kod_powiatu %in% gus$kod_powiatu) %>%
+    distinct(kod_powiatu, rok) %>% left_join(gus, by = KEY) %>% left_join(pop, by = KEY)
+  odch <- max(abs(sprawdz$bez_ok - sprawdz$bezrobocie_rejestrowane),
+              abs(sprawdz$wage_ok - sprawdz$wynagrodzenie_relacja_kraj), na.rm = TRUE)
+  if (odch > 0.051) warning("Korekta powiatów jednoimiennych: wartości z GUS nie pasują ",
+                            "do żadnej wersji (max odchylenie ", round(odch, 2), ").")
+
+  out <- czyste %>%
+    left_join(pop %>% select(kod_powiatu, rok, bez_ok, wage_ok, regon_ok), by = KEY) %>%
+    mutate(
+      bezrobocie_rejestrowane = ifelse(is.na(bez_ok), bezrobocie_rejestrowane, bez_ok),
+      !!wage  := ifelse(is.na(wage_ok), .data[[wage]], wage_ok),
+      !!regon := ifelse(is.na(regon_ok), .data[[regon]], regon_ok)
+    ) %>%
+    select(-bez_ok, -wage_ok, -regon_ok)
+  message("Poprawiono dane rynku pracy, płac i REGON dla ",
+          n_distinct(pop$kod_powiatu), " powiatów jednoimiennych (BDL GUS).")
+  out
 }
 
 raport_jakosci_danych <- function(panel) {
@@ -3498,6 +3593,16 @@ analiza_wrazliwosci_lekarze <- function(panel) {
 # MAIN
 # ---------------------------------------------------------------------------
 main <- function() {
+  # Cała analiza liczy się wewnątrz tej funkcji, więc jej zmienne są lokalne.
+  # W RStudio kopiujemy je na koniec do środowiska globalnego (panel Environment),
+  # także wtedy, gdy analiza przerwie się błędem w połowie.
+  if (interactive()) {
+    on.exit({
+      zmienne <- mget(ls(environment()), envir = environment())
+      list2env(zmienne, envir = .GlobalEnv)
+      message("Zapisano ", length(zmienne), " zmiennych w środowisku globalnym.")
+    }, add = TRUE)
+  }
   panel <- dodaj_zmienne(wczytaj_i_oczysc())
   panel <- wzbogac_panel_ml(panel)
   coords <- wczytaj_wspolrzedne()
@@ -4031,4 +4136,6 @@ main <- function() {
   close(con)
 }
 
-if (sys.nframe() == 0) main()
+# Uruchamiamy analizę przy Rscript, przy Source w RStudio i przy zaznaczeniu
+# całości (Command+A, Command+Enter).
+if (sys.nframe() == 0 || interactive()) main()

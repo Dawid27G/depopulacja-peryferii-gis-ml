@@ -36,31 +36,31 @@ Wniosek: p<0.05 -> wybieramy FE (model RE obciążony).
 
 === 4. GW-XGBOOST (leave-location-out CV) ===
 k sąsiadów   RMSE CV
-30            2.5323
-60            2.3292
-100           2.2836
-150           2.2671
-global        2.2361
+30            2.4868
+60            2.3435
+100           2.2915
+150           2.2544
+global        2.2322
 Wybrane pasmo: k = 150
 
 Średnia lokalna ważność cech (|SHAP|):
-udział 65+                 2.1784
+udział 65+                 2.1482
 gęstość zaludn.          0.8273
-rok (trend)                 0.5940
-bezrobocie rejestr.         0.5322
-lekarze / 10 tys.           0.4264
-odległość od miasta woj.  0.3852
-firmy / 1000 mieszk.        0.2714
-kanalizacja %               0.2046
-udział wyd. inwest.        0.1477
-płace vs kraj              0.0785
-dochody własne pc          0.0380
+rok (trend)                 0.5968
+bezrobocie rejestr.         0.5215
+lekarze / 10 tys.           0.4315
+odległość od miasta woj.  0.3818
+firmy / 1000 mieszk.        0.2959
+kanalizacja %               0.1959
+udział wyd. inwest.        0.1434
+płace vs kraj              0.0884
+dochody własne pc          0.0453
 
 Testy lokalne: zapisano delta RMSE, CI 95%, p permutacyjne i p FDR.
 
 === 5. PANELOWY XGBOOST (test czasowy: 2024+) ===
 Model korzysta wyłącznie z opóźnień predyktorów i zmiennej zależnej.
-XGBoost panelowy     RMSE: 1.8554
+XGBoost panelowy     RMSE: 2.1574
 FE panelowy          RMSE: 3.8237
 poprzedni rok        RMSE: 1.8615
 Uwaga: pojedynczy rok testowy - miarodajne jest porównanie kroczące w sekcji 6.
@@ -69,46 +69,46 @@ Uwaga: pojedynczy rok testowy - miarodajne jest porównanie kroczące w sekcji 6
 Niższy RMSE oznacza lepszą prognozę; ranking dotyczy średniej z lat testowych.
 model                          RMSE średnie | SD między latami
 FE panelowy                          2.1678 |   0.4448
-XGBoost globalny                     2.2647 |   0.7055
+XGBoost globalny                     2.2344 |   0.5990
 poprzedni rok                        2.3304 |   0.6935
-XGBoost + korekta lokalna            3.0224 |   1.3043
-Strojenie XGBoost: wybrany wariant = wolniejszy | RMSE walidacji strojenia = 2.1523
+XGBoost + korekta lokalna            2.7968 |   1.1912
+Strojenie XGBoost: wybrany wariant = plytszy | RMSE walidacji strojenia = 2.1630
 
 === 7. XGBOOST: MODEL DETERMINANTÓW ===
 Model determinantów nie uzywa dep_lag ani salda migracji ani przyrostu naturalnego.
 model                          RMSE średnie (bez dep_lag)
-Hybryda: elastic net + progi z ALE (XGBoost)      2.1344
+Hybryda: elastic net + progi z ALE (XGBoost)      2.1351
 Elastic net determinantów (bez dep_lag)      2.1698
-XGBoost determinantów (bez dep_lag)      2.2863
+XGBoost determinantów (bez dep_lag)      2.1983
 
 === 8. PERMUTATION IMPORTANCE XGBOOST ===
 Delta RMSE jest liczona na testach 2019-2024 po przetasowaniu jednej cechy.
 Wartości dodatnie oznaczają pogorszenie predykcji po usunięciu informacji cechy.
-Najwazniejsza cecha strukturalna: udzial_65_plus_lag2 (delta RMSE = 0.5257)
+Najwazniejsza cecha strukturalna: udzial_65_plus_lag1 (delta RMSE = 0.6588)
 
 === 9. WALIDACJA ANTYPRZEUCZENIOWA I AUC ===
 Walidacja jest kroczaca ex ante: dla kazdego roku testowego model uczy sie tylko na latach wcześniejszych.
 AUC dotyczy pomocniczej klasyfikacji: czy zmiana ludnosci w roku testowym bedzie ujemna.
-RMSE train: 1.2830 | RMSE test: 2.2647 | luka RMSE: 0.9817
-MAE train: 0.9882 | MAE test: 1.8787 | bias test: 0.0141
+RMSE train: 1.6851 | RMSE test: 2.2344 | luka RMSE: 0.5493
+MAE train: 1.3176 | MAE test: 1.8597 | bias test: -0.0053
 Odsetek obserwacji ze spadkiem ludności: 94.1% (stąd wysoka accuracy 'za darmo')
-AUC: 0.9794 | accuracy: 0.9593 | balanced acc.: 0.8154 | sensitivity: 0.9790 | specificity: 0.6518 | F1: 0.9782
+AUC: 0.9779 | accuracy: 0.9633 | balanced acc.: 0.7852 | sensitivity: 0.9872 | specificity: 0.5833 | F1: 0.9804
 
 === 10. KALIBRACJA PRZEDZIALOW PROGNOZY XGBOOST ===
 Pokrycie jest sprawdzane na prognozach out-of-time 2019-2024.
 Pokrycie globalne przedzialu 90%: 90.0%
 Pokrycie wielohoryzontowe jest warunkowe na znanych opóźnionych cechach.
-Pokrycie h=1: 70.3% | h=2: 77.4% | h=3: 96.9%
+Pokrycie h=1: 76.1% | h=2: 80.8% | h=3: 98.2%
 
 === 11. AUTOKORELACJA PRZESTRZENNA RESZT XGBOOST ===
 Moran I liczony dla k=8 najblizszych powiatow, test permutacyjny.
 Istotne dodatnie Moran I reszt oznacza niewykorzystana strukture przestrzenna.
-Sredni Moran I reszt: 0.0725 | odsetek p<0.05: 33.3%
+Sredni Moran I reszt: 0.0612 | odsetek p<0.05: 33.3%
 
 === 12. XGBOOST PRZESTRZENNY: LAGI SASIEDZTWA ===
 Model rozszerza cechy o wazone srednie opoznionych wartosci 8 sasiadow.
-XGBoost bazowy                      2.2647
-XGBoost przestrzenny                2.2964
+XGBoost bazowy                      2.2344
+XGBoost przestrzenny                2.2530
 
 === 13. LOKALNE KLASTRY MORAN'S I ===
 Dla dep: HH = skupiska wysokiej zmiany/wzrostu, LL = skupiska niskiej zmiany (depopulacji).
@@ -127,15 +127,12 @@ HL/LH oznaczaja lokalne obserwacje odstajace; klasyfikacja przy p<0.05.
 Model główny: elastic net (alpha = 0.5), najlepszy w teście odporności (sekcja 15c).
 Prognoza rekurencyjna: predyktory wg trendu z lat 2022-2024 (w granicach zakresu obserwowanego).
 Porównanie z prognozą XGBoost:
-                  model  q90 srednia_zmiana_2025_2030_pct min_zmiana_pct
-1  Elastic net (główna) 3.42                        -5.32          -9.93
-2 XGBoost (porównawcza) 4.04                        -5.14          -8.53
-  max_zmiana_pct najnizsza_prognoza_roczna korelacja_spearmana_rankingow
-1          0.608                     -18.3                          0.97
-2          2.951                     -14.9                          0.97
-  wspolne_w_top20
-1              16
-2              16
+                  model  q90 srednia_zmiana_2025_2030_pct min_zmiana_pct max_zmiana_pct
+1  Elastic net (główna) 3.42                        -5.32          -9.93          0.608
+2 XGBoost (porównawcza) 3.80                        -5.01          -7.09          1.151
+  najnizsza_prognoza_roczna korelacja_spearmana_rankingow wspolne_w_top20
+1                     -18.3                         0.969              16
+2                     -12.4                         0.969              16
 Przedziały 90%: +/- 3.42 promila x sqrt(horyzont), q90 z walidacji kroczącej.
 Liczba powiatów: 127 | lata prognozy: 2025-2030
    rok srednia   min    max
@@ -150,104 +147,86 @@ Liczba powiatów: 127 | lata prognozy: 2025-2030
 === 15. RANKING RYZYKA DEPOPULACJI DO 2030 ===
 Ranking rosnąco według skumulowanej zmiany ludności 2025-2030 (%).
 Powiatów w rankingu: 127
-   ranking_ryzyka        nazwa_powiatu skumulowana_zmiana_2025_2030_pct
-1               1     powiat hajnowski                            -9.93
-2               2 powiat hrubieszowski                            -9.22
-3               3   powiat siemiatycki                            -8.48
-4               4      powiat sokólski                            -8.15
-5               5 powiat krasnostawski                            -8.15
-6               6    powiat kętrzyński                            -8.01
-7               7   powiat bartoszycki                            -7.87
-8               8       powiat konecki                            -7.82
-9               9   powiat tomaszowski                            -7.72
-10             10     powiat opatowski                            -7.70
-   prognoza_2030
-1          -18.3
-2          -17.2
-3          -16.3
-4          -15.4
-5          -15.3
-6          -15.0
-7          -14.9
-8          -14.7
-9          -14.6
-10         -14.7
+   ranking_ryzyka        nazwa_powiatu skumulowana_zmiana_2025_2030_pct prognoza_2030
+1               1     powiat hajnowski                            -9.93         -18.3
+2               2 powiat hrubieszowski                            -9.22         -17.2
+3               3   powiat siemiatycki                            -8.48         -16.3
+4               4      powiat sokólski                            -8.15         -15.4
+5               5 powiat krasnostawski                            -8.15         -15.3
+6               6    powiat kętrzyński                            -8.01         -15.0
+7               7   powiat bartoszycki                            -7.87         -14.9
+8               8       powiat konecki                            -7.82         -14.7
+9               9   powiat tomaszowski                            -7.72         -14.6
+10             10     powiat opatowski                            -7.70         -14.7
 
 === 15a. SCENARIUSZE INTERWENCJI (model determinantów, bez dep_lag) ===
 Efekt = różnica prognozowanej rocznej zmiany ludności [promile]; >0 = mniejsza depopulacja.
 Odsetek z poprawą = powiaty z efektem > 0,05 promila.
 Symulacja na modelu predykcyjnym - nie jest oszacowaniem efektu przyczynowego.
-                  scenariusz                                        model
-1              pakiet łączny Hybryda: elastic net + progi z ALE (XGBoost)
-2           bezrobocie -2 pp Hybryda: elastic net + progi z ALE (XGBoost)
-3 dostępność: odległość −20% Hybryda: elastic net + progi z ALE (XGBoost)
-4           inwestycje +5 pp Hybryda: elastic net + progi z ALE (XGBoost)
-5         kanalizacja +10 pp Hybryda: elastic net + progi z ALE (XGBoost)
-6               lekarze +20% Hybryda: elastic net + progi z ALE (XGBoost)
-  sredni_efekt_1000_rocznie mediana_efektu min_efekt max_efekt
-1                     0.411          0.349   -0.3783    1.0847
-2                     0.309          0.315    0.0952    0.3153
-3                     0.262          0.183    0.0680    0.6501
-4                     0.181          0.182    0.0967    0.1816
-5                    -0.157         -0.115   -0.6800    0.0000
-6                    -0.185         -0.232   -0.3608    0.0436
-  odsetek_powiatow_z_poprawa
-1                      0.937
-2                      1.000
-3                      1.000
-4                      1.000
-5                      0.000
-6                      0.000
+                  scenariusz                                        model sredni_efekt_1000_rocznie
+1              pakiet łączny Hybryda: elastic net + progi z ALE (XGBoost)                     0.411
+2           bezrobocie -2 pp Hybryda: elastic net + progi z ALE (XGBoost)                     0.309
+3 dostępność: odległość −20% Hybryda: elastic net + progi z ALE (XGBoost)                     0.262
+4           inwestycje +5 pp Hybryda: elastic net + progi z ALE (XGBoost)                     0.181
+5         kanalizacja +10 pp Hybryda: elastic net + progi z ALE (XGBoost)                    -0.157
+6               lekarze +20% Hybryda: elastic net + progi z ALE (XGBoost)                    -0.185
+  mediana_efektu min_efekt max_efekt odsetek_powiatow_z_poprawa
+1          0.349   -0.3783    1.0847                      0.937
+2          0.315    0.0952    0.3153                      1.000
+3          0.183    0.0680    0.6501                      1.000
+4          0.182    0.0967    0.1816                      1.000
+5         -0.115   -0.6800    0.0000                      0.000
+6         -0.232   -0.3608    0.0436                      0.000
 
 === 15b. PORÓWNANIE KLAS (wszystkie 380 powiatów) ===
 Walidacja krocząca 2019-2024 na pełnym panelu, RMSE według klas:
            klasa XGBoost poprzedni rok FE panelowy Elastic net
-1    peryferyjne    2.28          2.41        2.49        2.52
-2 polperyferyjne    2.09          2.17        2.31        2.24
-3      rdzeniowe    2.74          2.59        2.86        2.75
+1    peryferyjne    2.34          2.41        2.49        2.52
+2 polperyferyjne    2.08          2.17        2.31        2.24
+3      rdzeniowe    2.83          2.59        2.86        2.75
 Prognoza 2025-2030 według klas:
-           klasa powiaty srednia_zmiana_2025_2030_pct
-1    peryferyjne     127                        -5.11
-2 polperyferyjne     127                        -4.20
-3      rdzeniowe     126                        -3.50
-  mediana_zmiana_2025_2030_pct odsetek_ubytek_ponad_5pct odsetek_wzrost
-1                        -5.62                     0.661         0.0157
-2                        -4.87                     0.472         0.0472
-3                        -4.96                     0.492         0.1508
+           klasa powiaty srednia_zmiana_2025_2030_pct mediana_zmiana_2025_2030_pct
+1    peryferyjne     127                        -4.73                        -5.44
+2 polperyferyjne     127                        -4.16                        -4.87
+3      rdzeniowe     126                        -3.47                        -4.95
+  odsetek_ubytek_ponad_5pct odsetek_wzrost
+1                     0.630         0.0157
+2                     0.465         0.0472
+3                     0.500         0.1429
 
 === 15c. INNE MODELE ML vs FE (peryferie, walidacja krocząca 2019-2024) ===
 DM = panelowy test Diebolda-Mariano vs FE (śr. różnica kwadratów błędów; <0 = lepszy od FE).
 dm_p_holm = p po korekcie Holma na wielokrotne porównania (10 modeli vs FE).
-                                model rmse_srednie rmse_sd lat_lepszy_od_FE
-1                         Elastic net         2.03   0.351                4
-2  Hybryda: elastic net + progi z ALE         2.08   0.422                3
-3  Elastic net + cechy SDM (W·X, W·y)         2.08   0.392                3
-4           Ensemble (FE + XGBoost)/2         2.12   0.569                4
-5         XGBoost within (hybryda FE)         2.12   0.766                4
-6          Geographical Random Forest         2.16   0.599                5
-7                         FE panelowy         2.17   0.445                0
-8           XGBoost + średnia powiatu         2.19   0.695                2
-9      XGBoost + cechy SDM (W·X, W·y)         2.20   0.702                3
-10                 Sieć neuronowa MLP         2.21   0.410                3
-11                      Random Forest         2.25   0.633                2
-12 XGBoost dostrojony (random search)         2.25   0.589                2
-13                            XGBoost         2.26   0.705                2
-14                      poprzedni rok         2.33   0.693                1
-   dm_srednia_roznica     dm_p dm_p_holm
-1             -0.6563 0.000142   0.00185
-2             -0.3810 0.021177   0.11357
-3             -0.3956 0.018929   0.11357
-4             -0.1191 0.119498   0.47799
-5              0.1045 0.472852   0.94570
-6              0.0797 0.578110   0.94570
-7                  NA       NA        NA
-8              0.3486 0.014336   0.10035
-9              0.3693 0.009492   0.07594
-10             0.1627 0.241908   0.72572
-11             0.5330 0.000331   0.00364
-12             0.4993 0.003363   0.03027
-13             0.6792 0.000255   0.00306
-14             0.9670 0.000462   0.00462
+                                model rmse_srednie rmse_sd lat_lepszy_od_FE dm_srednia_roznica     dm_p
+1                         Elastic net         2.03   0.351                4             -0.656 1.42e-04
+2  Hybryda: elastic net + progi z ALE         2.08   0.422                3             -0.382 2.07e-02
+3  Elastic net + cechy SDM (W·X, W·y)         2.08   0.392                3             -0.396 1.89e-02
+4           Ensemble (FE + XGBoost)/2         2.14   0.573                4             -0.016 8.47e-01
+5          Geographical Random Forest         2.16   0.603                4              0.102 4.83e-01
+6                         FE panelowy         2.17   0.445                0                 NA       NA
+7                  Sieć neuronowa MLP         2.21   0.410                3              0.163 2.42e-01
+8         XGBoost within (hybryda FE)         2.21   0.815                4              0.589 4.34e-04
+9  XGBoost dostrojony (random search)         2.22   0.722                2              0.491 7.35e-03
+10     XGBoost + cechy SDM (W·X, W·y)         2.23   0.648                4              0.445 8.74e-03
+11                            XGBoost         2.23   0.599                2              0.427 2.74e-02
+12          XGBoost + średnia powiatu         2.24   0.676                4              0.552 1.36e-03
+13                      Random Forest         2.32   0.647                2              0.875 9.75e-08
+14                      poprzedni rok         2.33   0.693                1              0.967 4.62e-04
+   dm_p_holm
+1   1.71e-03
+2   1.14e-01
+3   1.14e-01
+4   9.66e-01
+5   9.66e-01
+6         NA
+7   7.26e-01
+8   4.77e-03
+9   5.88e-02
+10  6.11e-02
+11  1.14e-01
+12  1.22e-02
+13  1.27e-06
+14  4.77e-03
 
 === 15d. EKONOMETRIA PRZESTRZENNA (380 powiatów, sąsiedztwo graniczne) ===
 Powiatów w zbalansowanym panelu: 380 | średnio sąsiadów: 5.28
@@ -271,129 +250,78 @@ Moran I reszt FE (dwustronny):
 10 2023 -0.04475 2.16e-01
 11 2024  0.02058 4.95e-01
 Współczynniki FE / SAR / SEM:
-                             zmienna      FE     SAR     SEM   SARAR     SDM
-1                     doch_wlasne_pc +0.867* +0.857* +0.845* +0.637* +0.667*
-2                  udzial_wyd_inwest  +0.043  +0.043  +0.042  +0.021  +0.027
-3            bezrobocie_rejestrowane +0.413* +0.395* +0.405* +0.582* +0.556*
-4                           wage_rel  +0.150  +0.144  +0.136  +0.049  +0.123
-5                      podmioty_1000 +1.291* +1.296* +1.303* +1.018* +1.118*
-6                    kanalizacja_pct +1.182* +1.200* +1.204* +0.729* +1.039*
-7                      lekarze_10tys  +0.182  +0.183  +0.178  +0.093  +0.126
-8                     udzial_65_plus -1.249* -1.246* -1.280* -1.451* -1.601*
-9                gestosc_zaludnienia +3.704* +3.666* +3.674* +3.330* +3.294*
-10 rho_W_y (opóźnienie przestrzenne)    <NA>  +0.028    <NA> -0.631*  +0.033
-11    lambda_W_e (błąd przestrzenny)    <NA>    <NA> +0.045* +0.584*    <NA>
-12                  W_doch_wlasne_pc    <NA>    <NA>    <NA>    <NA> +0.781*
-13               W_udzial_wyd_inwest    <NA>    <NA>    <NA>    <NA>  -0.002
-14         W_bezrobocie_rejestrowane    <NA>    <NA>    <NA>    <NA>  +0.093
-15                        W_wage_rel    <NA>    <NA>    <NA>    <NA> +0.732*
-16                   W_podmioty_1000    <NA>    <NA>    <NA>    <NA>  -0.427
-17                 W_kanalizacja_pct    <NA>    <NA>    <NA>    <NA>  -0.558
-18                   W_lekarze_10tys    <NA>    <NA>    <NA>    <NA>  +0.018
-19                  W_udzial_65_plus    <NA>    <NA>    <NA>    <NA> +1.063*
-20             W_gestosc_zaludnienia    <NA>    <NA>    <NA>    <NA>  +0.489
-      SDEM
-1  +0.674*
-2   +0.026
-3  +0.558*
-4   +0.128
-5  +1.117*
-6  +1.032*
-7   +0.126
-8  -1.592*
-9  +3.315*
-10    <NA>
-11  +0.034
-12 +0.815*
-13  +0.002
-14  +0.107
-15 +0.738*
-16  -0.412
-17  -0.523
-18  +0.030
-19 +1.029*
-20  +0.575
+                             zmienna      FE     SAR     SEM   SARAR     SDM    SDEM
+1                     doch_wlasne_pc +0.867* +0.857* +0.845* +0.637* +0.667* +0.674*
+2                  udzial_wyd_inwest  +0.043  +0.043  +0.042  +0.021  +0.027  +0.026
+3            bezrobocie_rejestrowane +0.413* +0.395* +0.405* +0.582* +0.556* +0.558*
+4                           wage_rel  +0.150  +0.144  +0.136  +0.049  +0.123  +0.128
+5                      podmioty_1000 +1.291* +1.296* +1.303* +1.018* +1.118* +1.117*
+6                    kanalizacja_pct +1.182* +1.200* +1.204* +0.729* +1.039* +1.032*
+7                      lekarze_10tys  +0.182  +0.183  +0.178  +0.093  +0.126  +0.126
+8                     udzial_65_plus -1.249* -1.246* -1.280* -1.451* -1.601* -1.592*
+9                gestosc_zaludnienia +3.704* +3.666* +3.674* +3.330* +3.294* +3.315*
+10 rho_W_y (opóźnienie przestrzenne)    <NA>  +0.028    <NA> -0.631*  +0.033    <NA>
+11    lambda_W_e (błąd przestrzenny)    <NA>    <NA> +0.045* +0.584*    <NA>  +0.034
+12                  W_doch_wlasne_pc    <NA>    <NA>    <NA>    <NA> +0.781* +0.815*
+13               W_udzial_wyd_inwest    <NA>    <NA>    <NA>    <NA>  -0.002  +0.002
+14         W_bezrobocie_rejestrowane    <NA>    <NA>    <NA>    <NA>  +0.093  +0.107
+15                        W_wage_rel    <NA>    <NA>    <NA>    <NA> +0.732* +0.738*
+16                   W_podmioty_1000    <NA>    <NA>    <NA>    <NA>  -0.427  -0.412
+17                 W_kanalizacja_pct    <NA>    <NA>    <NA>    <NA>  -0.558  -0.523
+18                   W_lekarze_10tys    <NA>    <NA>    <NA>    <NA>  +0.018  +0.030
+19                  W_udzial_65_plus    <NA>    <NA>    <NA>    <NA> +1.063* +1.029*
+20             W_gestosc_zaludnienia    <NA>    <NA>    <NA>    <NA>  +0.489  +0.575
 Test Walda (czy SDM redukuje się do SAR):
                               test chi2 df        p
 1 Wald: theta (WX) = 0, SDM -> SAR 64.1  9 2.18e-10
 Efekty SAR i SDM (bezpośredni / pośredni-spillover / całkowity):
-   model                 zmienna bezposredni posredni calkowity p_bezposredni
-1    SAR          doch_wlasne_pc      0.8568  0.02495    0.8817         0.000
-2    SAR       udzial_wyd_inwest      0.0434  0.00126    0.0446         0.264
-3    SAR bezrobocie_rejestrowane      0.3955  0.01152    0.4070         0.000
-4    SAR                wage_rel      0.1445  0.00421    0.1487         0.064
-5    SAR           podmioty_1000      1.2962  0.03776    1.3340         0.000
-6    SAR         kanalizacja_pct      1.1998  0.03495    1.2347         0.000
-7    SAR           lekarze_10tys      0.1832  0.00534    0.1886         0.080
-8    SAR          udzial_65_plus     -1.2464 -0.03630   -1.2827         0.000
-9    SAR     gestosc_zaludnienia      3.6665  0.10679    3.7733         0.000
-10   SDM          doch_wlasne_pc      0.6717  0.82549    1.4972         0.000
-11   SDM       udzial_wyd_inwest      0.0268 -0.00063    0.0261         0.532
-12   SDM bezrobocie_rejestrowane      0.5567  0.11478    0.6715         0.000
-13   SDM                wage_rel      0.1272  0.75648    0.8837         0.124
-14   SDM           podmioty_1000      1.1152 -0.40120    0.7140         0.000
-15   SDM         kanalizacja_pct      1.0358 -0.53808    0.4978         0.000
-16   SDM           lekarze_10tys      0.1266  0.02240    0.1490         0.220
-17   SDM          udzial_65_plus     -1.5947  1.03809   -0.5566         0.000
-18   SDM     gestosc_zaludnienia      3.2976  0.61599    3.9136         0.000
-   p_posredni p_calkowity
-1       0.192       0.000
-2       0.360       0.264
-3       0.192       0.000
-4       0.256       0.064
-5       0.192       0.000
-6       0.192       0.000
-7       0.256       0.080
-8       0.192       0.000
-9       0.192       0.000
-10      0.004       0.000
-11      0.984       0.780
-12      0.532       0.004
-13      0.000       0.000
-14      0.392       0.204
-15      0.268       0.464
-16      0.960       0.528
-17      0.000       0.088
-18      0.680       0.020
+   model                 zmienna bezposredni posredni calkowity p_bezposredni p_posredni p_calkowity
+1    SAR          doch_wlasne_pc      0.8568  0.02496    0.8817         0.000      0.192       0.000
+2    SAR       udzial_wyd_inwest      0.0434  0.00126    0.0446         0.264      0.360       0.264
+3    SAR bezrobocie_rejestrowane      0.3955  0.01152    0.4070         0.000      0.192       0.000
+4    SAR                wage_rel      0.1445  0.00421    0.1487         0.064      0.256       0.064
+5    SAR           podmioty_1000      1.2962  0.03776    1.3340         0.000      0.192       0.000
+6    SAR         kanalizacja_pct      1.1998  0.03495    1.2347         0.000      0.192       0.000
+7    SAR           lekarze_10tys      0.1832  0.00534    0.1886         0.080      0.256       0.080
+8    SAR          udzial_65_plus     -1.2464 -0.03630   -1.2827         0.000      0.192       0.000
+9    SAR     gestosc_zaludnienia      3.6665  0.10679    3.7733         0.000      0.192       0.000
+10   SDM          doch_wlasne_pc      0.6717  0.82549    1.4972         0.000      0.004       0.000
+11   SDM       udzial_wyd_inwest      0.0268 -0.00063    0.0261         0.532      0.984       0.780
+12   SDM bezrobocie_rejestrowane      0.5567  0.11478    0.6715         0.000      0.532       0.004
+13   SDM                wage_rel      0.1272  0.75648    0.8837         0.124      0.000       0.000
+14   SDM           podmioty_1000      1.1152 -0.40120    0.7140         0.000      0.392       0.204
+15   SDM         kanalizacja_pct      1.0358 -0.53808    0.4978         0.000      0.268       0.464
+16   SDM           lekarze_10tys      0.1266  0.02240    0.1490         0.220      0.960       0.528
+17   SDM          udzial_65_plus     -1.5947  1.03809   -0.5566         0.000      0.000       0.088
+18   SDM     gestosc_zaludnienia      3.2976  0.61599    3.9136         0.000      0.680       0.020
 
 === 15f. NIELINIOWOŚCI (ALE, model determinantów) ===
 zakres_efektu = rozpiętość krzywej ALE [promile]; r2_liniowe < 0,9 = wyraźna nieliniowość.
-                     cecha zakres_efektu r2_liniowe    prog nachylenie_przed
-1           udzial_65_plus        11.754   0.856312   19.00        -1.25e+00
-2           odl_stolica_km         4.284   0.248300   40.92        -1.11e-01
-3      gestosc_zaludnienia         4.039   0.920027   89.52         3.83e-02
-4          kanalizacja_pct         2.179   0.267127   36.20        -8.19e-02
-5  bezrobocie_rejestrowane         1.849   0.788400   16.00        -1.10e-01
-6            lekarze_10tys         1.773   0.049684   21.90        -9.27e-02
-7        udzial_wyd_inwest         1.396   0.969182    0.21         4.57e+00
-8            podmioty_1000         1.188   0.727192   51.45        -1.93e-02
-9           doch_wlasne_pc         0.644   0.667653 2342.08         1.45e-06
-10                wage_rel         0.213   0.000273   82.12        -8.65e-03
-   nachylenie_po r2_lamane
-1      -0.313305     0.994
-2       0.005114     0.946
-3       0.018838     0.958
-4       0.006792     0.898
-5      -0.030385     0.901
-6       0.006702     0.953
-7       3.312055     0.979
-8       0.030047     0.959
-9       0.000414     0.975
-10      0.006335     0.244
+                     cecha zakres_efektu r2_liniowe    prog nachylenie_przed nachylenie_po r2_lamane
+1           udzial_65_plus        11.993     0.8552   19.00        -1.27e+00     -0.316494     0.994
+2           odl_stolica_km         4.179     0.2703   40.92        -1.07e-01      0.003825     0.943
+3      gestosc_zaludnienia         3.995     0.9076   89.52         3.53e-02      0.019876     0.933
+4          kanalizacja_pct         2.531     0.3316   36.20        -9.30e-02      0.004948     0.920
+5  bezrobocie_rejestrowane         1.804     0.7834   16.00        -1.08e-01     -0.030762     0.890
+6            lekarze_10tys         1.690     0.0637   21.90        -8.82e-02      0.005744     0.959
+7        udzial_wyd_inwest         1.369     0.9529    0.21         4.84e+00      3.006000     0.975
+8            podmioty_1000         1.287     0.7566   51.45        -1.75e-02      0.032108     0.959
+9           doch_wlasne_pc         0.612     0.8170 2342.08         6.28e-05      0.000333     0.979
+10                wage_rel         0.198     0.0261   82.12        -6.26e-03      0.007550     0.282
 
 === 15g. WALIDACJA PRZESTRZENNO-CZASOWA (10 bloków przestrzennych) ===
           model losowy (obserwacje) przestrzenno-czasowy przestrzenny blokowy
 1   Elastic net                1.92                 2.12                 1.94
 2  OLS (pooled)                1.73                 2.08                 1.77
-3       XGBoost                1.75                 2.32                 1.77
+3       XGBoost                1.90                 2.41                 1.92
 4 poprzedni rok                2.31                 2.41                 2.31
 
 === 15h. TYPOLOGIA ROZWOJU (380 powiatów) ===
                               typ peryferyjne polperyferyjne rdzeniowe
-1          spirala marginalizacji          39             22        40
-2                ryzyko stagnacji          17             35        40
-3 kurczenie z poprawą gospodarczą          37             31        21
-4             potencjał rozwojowy          34             39        25
+1          spirala marginalizacji          39             22        39
+2                ryzyko stagnacji          17             35        41
+3 kurczenie z poprawą gospodarczą          37             33        20
+4             potencjał rozwojowy          34             37        26
 
 === 15e. PORÓWNANIE KLAS: FE według klas (beta standaryzowane, * p<0.05) ===
                   zmienna peryferyjne polperyferyjne rdzeniowe

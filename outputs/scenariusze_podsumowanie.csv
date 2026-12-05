@@ -1,7 +1,7 @@
 "scenariusz","model","sredni_efekt_1000_rocznie","mediana_efektu","min_efekt","max_efekt","odsetek_powiatow_z_poprawa"
-"pakiet łączny","Hybryda: elastic net + progi z ALE (XGBoost)",0.410548516860863,0.349465526435609,-0.378326818620788,1.08466173785157,0.937007874015748
-"bezrobocie -2 pp","Hybryda: elastic net + progi z ALE (XGBoost)",0.308950839921892,0.315305632600506,0.0951517442009333,0.315305632600513,1
-"dostępność: odległość −20%","Hybryda: elastic net + progi z ALE (XGBoost)",0.262203270689525,0.182998149526103,0.0679641325242244,0.650079539957254,1
-"inwestycje +5 pp","Hybryda: elastic net + progi z ALE (XGBoost)",0.1808236548777,0.181639166192767,0.0967291792194374,0.181639166192774,1
-"kanalizacja +10 pp","Hybryda: elastic net + progi z ALE (XGBoost)",-0.156643476942869,-0.115465154530725,-0.680044551435095,0,0
-"lekarze +20%","Hybryda: elastic net + progi z ALE (XGBoost)",-0.184785771685387,-0.231923918631615,-0.360770540093633,0.0436346253598785,0
+"pakiet łączny","Hybryda: elastic net + progi z ALE (XGBoost)",0.401877844981939,0.353746368951715,-0.806291488800364,1.08673695158335,0.921259842519685
+"bezrobocie -2 pp","Hybryda: elastic net + progi z ALE (XGBoost)",0.22852554601239,0.23283354850529,0.0730719566520364,0.232833548505305,1
+"dostępność: odległość −20%","Hybryda: elastic net + progi z ALE (XGBoost)",0.219674672070967,0.133591941242296,0.0661128660269696,0.613214977670722,1
+"inwestycje +5 pp","Hybryda: elastic net + progi z ALE (XGBoost)",0.144215566975742,0.144577620857866,0.121011217452171,0.144577620857874,1
+"kanalizacja +10 pp","Hybryda: elastic net + progi z ALE (XGBoost)",-0.0449670849568397,0.0341154964154011,-0.980271691061375,0.277944251644456,0.047244094488189
+"lekarze +20%","Hybryda: elastic net + progi z ALE (XGBoost)",-0.145570855120322,-0.201173488891868,-0.320771258321109,0.12244985307929,0.228346456692913

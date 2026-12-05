@@ -215,7 +215,7 @@ efekty stałe powiatów.
 ## 4. Machine Learning: prognoza i porównanie z FE
 
 Walidacja krocząca ex ante: dla każdego roku testowego 2019–2024 model uczy się wyłącznie na
-latach wcześniejszych. Hiperparametry XGBoost dobrano na oknie 2015–2018, czyli przed pierwszym
+latach wcześniejszych. Hiperparametry XGBoost dobrano na latach 2017–2018 (uczenie na latach wcześniejszych), czyli przed pierwszym
 rokiem testowym (wybrany wariant: `r strojenie$wariant[1]`).
 
 ```{r}
@@ -541,7 +541,7 @@ roz <- waz_por %>% mutate(r = abs(ranga_enet - ranga_xgb)) %>% filter(r >= 4)
 
 Korelacja Spearmana rang ważności wynosi **`r f2(waz_sp$rho, 2)`** (p = `r f2(waz_sp$p, 2)`, `r waz_sp$n_cech` cech).
 `r if (setequal(top2_en, top2_x)) paste0("Oba modele wskazują te same dwie najważniejsze cechy: **", paste(et_det(top2_en), collapse = "** i **"), "**. Główny wniosek o czynnikach depopulacji nie zależy więc od wyboru modelu.") else paste0("Najważniejsze cechy: w EN ", paste(et_det(top2_en), collapse = ", "), ", w XGBoost ", paste(et_det(top2_x), collapse = ", "), ".")`
-`r if (nrow(roz) > 0) paste0("Modele różnią się w ocenie cech: ", paste(et_det(roz$cecha), collapse = ", "), ". Różnice dotyczą cech, które działają progowo lub są skorelowane z innymi. XGBoost wykorzystuje próg (np. odległość do ok. 40 km), którego model liniowy nie odwzoruje. Elastic net rozkłada z kolei wagę na skorelowane cechy, a XGBoost zwykle wybiera tylko jedną z nich.") else ""`
+`r if (nrow(roz) > 0) paste0("Modele różnią się w ocenie cech: ", paste(et_det(roz$cecha), collapse = ", "), ". Różnice dotyczą cech, które działają progowo lub są skorelowane z innymi. XGBoost wykorzystuje próg (np. odległość do ok. 41 km), którego model liniowy nie odwzoruje. Elastic net rozkłada z kolei wagę na skorelowane cechy, a XGBoost zwykle wybiera tylko jedną z nich.") else ""`
 
 ### Nieliniowości i progi
 
@@ -611,7 +611,7 @@ kable(progi_st %>% group_by(cecha) %>%
         arrange(desc(`Okna z progiem (z 6)`)) %>% mutate(cecha = et_det(cecha)) %>% rename(Cecha = cecha))
 ```
 
-`r ps <- progi_st %>% group_by(cecha) %>% summarise(n = n(), mn = min(prog), mx = max(prog), .groups = "drop"); p65 <- ps[ps$cecha == "udzial_65_plus", ]; pod <- ps[ps$cecha == "odl_stolica_km", ]; stale <- ps$cecha[ps$n == 6]; paste0("We wszystkich 6 oknach próg mają: ", paste(et_det(stale), collapse = ", "), ". Próg starzenia leży w każdym oknie w przedziale ", f2(p65$mn, 1), "–", f2(p65$mx, 1), "%, więc nie wynika z przypadkowego doboru danych. Próg odległości wypada w ", f2(pod$mn, 0), " albo ", f2(pod$mx, 0), " km (w ostatnich oknach ok. 41 km), więc jego dokładne położenie jest mniej pewne niż sam fakt, że odległość działa progowo.")`
+`r ps <- progi_st %>% group_by(cecha) %>% summarise(n = n(), mn = min(prog), mx = max(prog), .groups = "drop"); p65 <- ps[ps$cecha == "udzial_65_plus", ]; pod <- ps[ps$cecha == "odl_stolica_km", ]; stale <- ps$cecha[ps$n == 6]; paste0("We wszystkich 6 oknach próg mają: ", sub("\\.$", "", paste(et_det(stale), collapse = ", ")), ". Próg starzenia pojawia się w ", p65$n, " z 6 okien", if (p65$n < 6) " (w pozostałych krzywa jest bliska liniowej)" else "", " i leży w przedziale ", f2(p65$mn, 1), "–", f2(p65$mx, 1), "%, więc jego położenie nie wynika z przypadkowego doboru danych. ", if (round(pod$mn) == round(pod$mx)) paste0("Próg odległości wypada we wszystkich oknach w tym samym miejscu, ok. ", f2(pod$mn, 0), " km.") else paste0("Próg odległości wypada między ", f2(pod$mn, 0), " a ", f2(pod$mx, 0), " km, więc jego dokładne położenie jest mniej pewne niż sam fakt, że odległość działa progowo."))`
 
 **Czy cechy działają w interakcji?** Interakcja oznacza, że efekt jednej cechy zależy od poziomu innej
 (np. bezrobocie szkodzi bardziej tam, gdzie mieszka więcej starszych osób). Model liniowy jest addytywny, więc
@@ -624,7 +624,7 @@ int_okna_n <- int_okna %>% count(cecha_a, cecha_b, name = "okna")
 kable(int_rank %>% head(6) %>% left_join(int_okna_n, by = c("cecha_a", "cecha_b")) %>%
         transmute(`Para cech` = paste(et_det(cecha_a), "×", et_det(cecha_b)),
                   `Siła interakcji (śr. |SHAP|, ‰)` = f2(sila, 3),
-                  `W top 5 okien uczących (z 6)` = ifelse(is.na(okna), 0, okna)))
+                  `W top 5 w oknach uczących (z 6)` = ifelse(is.na(okna), 0, okna)))
 iw <- function(m) int_wal[int_wal$model == m, ]
 ```
 
@@ -1038,7 +1038,7 @@ s_dost <- scen %>% filter(grepl("dostępność", scenariusz))
 Poprawa dostępności daje średnio `r f2(s_dost$sredni_efekt_1000_rocznie, 2)`‰ rocznie (maksymalnie `r f2(s_dost$max_efekt, 2)`‰).
 Jej efekt zależy od położenia powiatu względem progu ok. `r f2(nod$prog, 0)` km (zob. kontrolę odporności poniżej).
 Pakiet łączny daje `r f2(scen$sredni_efekt_1000_rocznie[scen$scenariusz == "pakiet łączny"], 2)`‰ rocznie. Przy obecnym tempie
-ubytku ok. 6‰ rocznie hamuje to depopulację, ale jej nie odwraca.
+ubytku ok. 7,5‰ rocznie (mediana peryferii w 2024 r.) hamuje to depopulację, ale jej nie odwraca.
 
 **Czy te efekty są istotne?** Elastic net nie daje klasycznych p-wartości, bo kara ściąga współczynniki
 do zera. Dlatego stosujemy **bootstrap blokowy po powiatach**: losujemy powiaty ze zwracaniem (każdy z całą
@@ -1286,7 +1286,7 @@ Symulator pokazuje **zależności predykcyjne** z danych historycznych, a nie sk
 do zakresu obserwowanego w latach 2011–2024, więc duże przesunięcia suwaków „nasycają się”. Suwaki obejmują
 tylko cechy, na które polityka publiczna ma wpływ. Odległość od miasta wojewódzkiego i udział osób 65+ pozostają
 stałe, a skrócenie dojazdu jest ocenione osobno w scenariuszu dostępności powyżej. Przycisk „Pakiet usług i rynku pracy”
-to pakiet łączny z tabeli bez dostępności transportowej. Pod każdym suwakiem widać kierunek tej cechy w modelu i jej istotność z bootstrapu (tabela powyżej). Płace, inwestycje i kanalizacja są nieistotne, więc ich efektu w symulatorze nie należy interpretować. Lekarze mają znak odwrotny niż oczekiwany. Prawdopodobnie lepiej wyposażone są większe ośrodki powiatowe, które same tracą mieszkańców, więc model uczy się korelacji, a nie skutku inwestycji (to nasze przypuszczenie, nie sprawdzaliśmy go osobno). Kafelek „Model scenariuszy, 2025” pokazuje poziom z modelu determinantów (bez historii zmian ludności).
+to pakiet łączny z tabeli bez dostępności transportowej. Pod każdym suwakiem widać kierunek tej cechy w modelu i jej istotność z bootstrapu (tabela powyżej). Płace i kanalizacja są nieistotne, więc ich efektu w symulatorze nie należy interpretować. Inwestycje są na granicy istotności (istotne tylko przy progach szacowanych w replikacji). Lekarze mają znak odwrotny niż oczekiwany. Prawdopodobnie lepiej wyposażone są większe ośrodki powiatowe, które same tracą mieszkańców, więc model uczy się korelacji, a nie skutku inwestycji (to nasze przypuszczenie, nie sprawdzaliśmy go osobno). Kafelek „Model scenariuszy, 2025” pokazuje poziom z modelu determinantów (bez historii zmian ludności).
 Nie jest to główna prognoza z sekcji 6. Symulator służy do porównywania **różnic** między wariantami.
 
 
@@ -1371,15 +1371,15 @@ przy kontroli struktury wieku. Nie oznaczają, że interwencja szkodzi.
 ## 9. Wnioski i rekomendacje
 
 1. **Depopulacja peryferii jest trwała i przyspiesza.** Mediana zmiany ludności spadła z ok. −2‰ (2011)
-   do ok. −7‰ (2024), a prognoza wskazuje dalszy ubytek do 2030 r.
+   do ok. −7,5‰ (2024), a prognoza wskazuje dalszy ubytek do 2030 r.
 2. **Starzenie się ludności jest najsilniejszym czynnikiem lokalnym** w FE, XGBoost i GW-XGBoost:
    starszy powiat traci ludność szybciej niż jego sąsiedzi. Model Durbina (SDM) pokazuje jednak,
    że w ujęciu regionalnym (efekt bezpośredni + pośredni) efekt starzenia jest nieistotny.
    Starzenie różnicuje powiaty wewnątrz regionu, a nie musi samo w sobie przesądzać o depopulacji całego regionu.
 3. **Zależności są progowe:** starzenie najsilniej przyspiesza depopulację do ok. `r f2(n65$prog, 0)`%
    osób 65+, a odległość od miasta wojewódzkiego ma znaczenie tylko do ok. `r f2(nod$prog, 0)` km.
-   Progi starzenia, lekarzy, kanalizacji i odległości wykryte przez addytywny XGBoost pojawiają się w każdym oknie
-   uczącym. Dodane do modelu liniowego obniżają błąd modelu determinantów w 5 z 6 lat, choć różnica nie jest
+   Progi wykryte przez addytywny XGBoost są stabilne: progi odległości, lekarzy i kanalizacji pojawiają się
+   w każdym oknie uczącym, a próg starzenia w `r p65$n` z 6. Dodane do modelu liniowego obniżają błąd modelu determinantów w 5 z 6 lat, choć różnica nie jest
    statystycznie istotna. Nie poprawiają natomiast prognozy, która korzysta z historii zmian ludności. To przykład, jak ML i ekonometria się uzupełniają: ML znajduje kształt zależności,
    a prosty model z niego korzysta.
    Peryferie z najwyższym ryzykiem tworzą zwarte pasy wzdłuż wschodniej granicy
@@ -1418,7 +1418,7 @@ przy kontroli struktury wieku. Nie oznaczają, że interwencja szkodzi.
 
 ### Elementy opisu projektu, których nie dało się zrealizować na dostępnych danych
 
-| Element opisu | Stan | Uzasadnienie i co zrobiliśmy zamiast |
+| Element opisu | Stan | Uzasadnienie i co zrobiliśmy w zamian |
 |---|---|---|
 | Jednostka: **gminy** | powiaty | Spójny panel BDL 2010–2024 z kompletem wskaźników finansowych, rynku pracy i usług jest dostępny na poziomie powiatów. Część kluczowych zmiennych (np. przeciętne wynagrodzenie, stopa bezrobocia rejestrowanego) BDL publikuje najniżej na poziomie powiatu. Klasyfikację peryferie, półperyferie i rdzeń przeniesiono na powiaty. |
 | **Dostępność transportowa** (czas dojazdu) | przybliżenie | Brak w danych miary czasu dojazdu siecią drogową lub kolejową. Zastosowano odległość od najbliższego miasta wojewódzkiego (GIS, centroidy PRG) i scenariusz jej skrócenia. |

@@ -1,13 +1,13 @@
 "schemat","model","rmse","mae","n"
 "losowy (obserwacje)","Elastic net",1.92142949710286,1.52018151327461,1270
 "losowy (obserwacje)","OLS (pooled)",1.7317778985936,1.33299133439384,1270
-"losowy (obserwacje)","XGBoost",1.75221586539718,1.34318820643143,1270
+"losowy (obserwacje)","XGBoost",1.90146934683779,1.48145037147063,1270
 "losowy (obserwacje)","poprzedni rok",2.31309805205599,1.80315748031496,1270
 "przestrzenno-czasowy","Elastic net",2.12282315570739,1.67310260204522,762
-"przestrzenno-czasowy","OLS (pooled)",2.0841129757083,1.61718206253658,762
-"przestrzenno-czasowy","XGBoost",2.32438673453692,1.79860443208015,762
+"przestrzenno-czasowy","OLS (pooled)",2.08411297570829,1.61718206253657,762
+"przestrzenno-czasowy","XGBoost",2.41493140986108,1.85699607046656,762
 "przestrzenno-czasowy","poprzedni rok",2.41483190374808,1.90543307086614,762
 "przestrzenny blokowy","Elastic net",1.93666009856185,1.53746421833988,1270
 "przestrzenny blokowy","OLS (pooled)",1.76789107399571,1.36616934535439,1270
-"przestrzenny blokowy","XGBoost",1.77320310111763,1.36799413345371,1270
+"przestrzenny blokowy","XGBoost",1.92415785254436,1.50143866783854,1270
 "przestrzenny blokowy","poprzedni rok",2.31309805205599,1.80315748031496,1270
