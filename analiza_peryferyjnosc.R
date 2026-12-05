@@ -1957,6 +1957,40 @@ kalibracja_horyzontow_prognozy <- function(panel, coords, lata_startu = LATA_STA
   list(kwantyle = kwantyle, bledy = bledy)
 }
 
+# Elastic net bez cechy `rok`: liniowy trend czasu w prognozie rekurencyjnej
+# przedłuża się mechanicznie na lata 2025-2030. Porównujemy prognozę i błąd
+# walidacji kroczącej 2019-2024 modelu z cechą `rok` i bez niej. Model główny
+# się nie zmienia; to analiza wrażliwości.
+porownaj_prognoze_bez_roku <- function(panel, coords, prognoza_z_rokiem, q90,
+                                       lata_testowe = 2019:2024) {
+  prognoza_bez <- prognoza_do_2030(panel, coords, q90 = q90, model_typ = "enet",
+                                   bez_cech = "rok")$prognoza
+  P <- przygotuj_dane_xgb_panel(panel, coords)
+  d <- dodaj_sr_dep_hist(P$d, panel)
+  cechy <- c(P$cechy, "sr_dep_hist")
+  rmse_walidacji <- function(cechy) mean(sapply(lata_testowe, function(r) {
+    fit <- enet_dopasuj(d %>% filter(rok < r), cechy)
+    test <- d %>% filter(rok == r)
+    sqrt(mean((test$dep - enet_przewidz(fit, test))^2))
+  }))
+  rk_z <- ranking_ryzyka_depopulacji(prognoza_z_rokiem)
+  rk_b <- ranking_ryzyka_depopulacji(prognoza_bez)
+  zg <- inner_join(rk_z %>% select(kod_powiatu, r_z = ranking_ryzyka),
+                   rk_b %>% select(kod_powiatu, r_b = ranking_ryzyka), by = "kod_powiatu")
+  wynik <- data.frame(
+    wariant = c("z cechą rok (główny)", "bez cechy rok"),
+    rmse_walidacji_2019_2024 = c(rmse_walidacji(cechy), rmse_walidacji(setdiff(cechy, "rok"))),
+    srednia_zmiana_2025_2030_pct = c(mean(rk_z$skumulowana_zmiana_2025_2030_pct),
+                                     mean(rk_b$skumulowana_zmiana_2025_2030_pct)),
+    srednia_prognoza_2030 = c(mean(prognoza_z_rokiem$prognoza_zmiany_ludnosci_1000[prognoza_z_rokiem$rok == 2030]),
+                              mean(prognoza_bez$prognoza_zmiany_ludnosci_1000[prognoza_bez$rok == 2030])),
+    korelacja_spearmana_rankingow = cor(zg$r_z, zg$r_b, method = "spearman"),
+    wspolne_w_top20 = sum(zg$r_z <= 20 & zg$r_b <= 20))
+  write.csv(wynik, file.path(OUT, "prognoza_bez_cechy_rok.csv"),
+            row.names = FALSE, fileEncoding = "UTF-8")
+  wynik
+}
+
 # Wariant kontrolny prognozy: predyktory zamrożone na poziomie ostatniego roku
 # zamiast trendu z 3 lat. Zapisuje porównanie obu wariantów (średnia zmiana,
 # zakres, zgodność rankingów), żeby pokazać, ile prognozy wynika z założenia
@@ -1991,12 +2025,14 @@ porownaj_sciezki_predyktorow <- function(panel, coords, prognoza_trend, q90) {
 # albo jedną liczbą poszerzaną o sqrt(horyzontu) (prognozy porównawcze).
 prognoza_do_2030 <- function(panel, coords = NULL, rok_koncowy = 2030,
                              q90 = NA_real_, model_typ = c("enet", "xgb"),
-                             sciezka_predyktorow = c("trend", "stale")) {
+                             sciezka_predyktorow = c("trend", "stale"),
+                             bez_cech = character(0)) {
   model_typ <- match.arg(model_typ)
   sciezka_predyktorow <- match.arg(sciezka_predyktorow)
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- dodaj_sr_dep_hist(P$d, panel)
   cechy <- if (model_typ == "enet") c(P$cechy, "sr_dep_hist") else P$cechy
+  cechy <- setdiff(cechy, bez_cech)
   preds <- names(PREDYKTORY_PANEL)
   rok_ostatni <- max(panel$rok, na.rm = TRUE)
   if (rok_koncowy <= rok_ostatni) {
@@ -3995,7 +4031,8 @@ main <- function() {
     row.names = FALSE, fileEncoding = "UTF-8"
   )
   wykres_top_ryzyka(ranking_ryzyka)
-  porownaj_sciezki_predyktorow(panel, coords, prognoza, q90_prognozy)
+  porownaj_sciezki_predyktorow(panel, coords, prognoza, kal_prog$kwantyle$q90)
+  porownaj_prognoze_bez_roku(panel, coords, prognoza, kal_prog$kwantyle$q90)
 
   # ---- Scenariusze interwencji ----
   # Model główny scenariuszy: hybryda elastic net + progi z ALE (najdokładniejszy
