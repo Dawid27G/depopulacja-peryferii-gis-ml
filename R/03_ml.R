@@ -50,7 +50,7 @@ wybierz_pasmo <- function(G, siatka = c(30, 60, 100, 150, Inf)) {
   wyn <- data.frame(k = siatka,
                     rmse_cv = vapply(siatka, function(k) cv_przestrzenne(G, k),
                                      numeric(1)))
-  write.csv(wyn, file.path(OUT, "gwxgb_cv_pasmo.csv"), row.names = FALSE)
+  zapisz(wyn, "gwxgb_cv_pasmo.csv")
   wyn
 }
 
@@ -161,16 +161,23 @@ metryki_klasyfikacji_depopulacji <- function(y, p, prog = 0) {
   )
 }
 
-predykcja_xgb <- function(train, test, cechy) {
-  dtr <- xgb.DMatrix(as.matrix(train[, cechy]), label = train$dep)
-  model <- xgb.train(
-    params = cfg_prognoza()$params,
-    data = dtr,
-    nrounds = cfg_prognoza()$nrounds,
-    verbose = 0
-  )
-  # xgboost 3.x zwraca wektor ALTREP, którego dplyr nie umie grupować
-  as.numeric(predict(model, as.matrix(test[, cechy])))
+# Uczy XGBoost przewidywać zmianę ludności (dep) z podanych cech przy danej
+# konfiguracji (lista params + nrounds).
+xgb_dopasuj <- function(dane, cechy, cfg) {
+  xgb.train(params = cfg$params, data = xgb.DMatrix(as.matrix(dane[, cechy]), label = dane$dep),
+            nrounds = cfg$nrounds, verbose = 0)
+}
+
+# Prognoza z modelu XGBoost jako zwykły wektor liczb (xgboost 3.x zwraca
+# wektor ALTREP, którego dplyr nie umie grupować).
+xgb_przewidz <- function(model, dane, cechy) {
+  as.numeric(predict(model, as.matrix(dane[, cechy, drop = FALSE])))
+}
+
+# Uczy XGBoost na danych uczących i prognozuje dane testowe (domyślnie
+# konfiguracja modelu prognostycznego).
+predykcja_xgb <- function(train, test, cechy, cfg = cfg_prognoza()) {
+  xgb_przewidz(xgb_dopasuj(train, cechy, cfg), test, cechy)
 }
 
 xgb_random_search <- function(d, cechy, lata = LATA_STROJENIA, n = XGB_RS_N, seed = 2026,
@@ -210,7 +217,7 @@ xgb_random_search <- function(d, cechy, lata = LATA_STROJENIA, n = XGB_RS_N, see
   }, numeric(2)))
   siatka <- cbind(siatka, wyn)
   siatka <- siatka[order(siatka$rmse_walidacja), ]
-  if (!is.null(plik)) write.csv(siatka, file.path(OUT, plik), row.names = FALSE, fileEncoding = "UTF-8")
+  if (!is.null(plik)) zapisz(siatka, plik)
   best <- siatka[1, ]
   list(params = modifyList(XGB_PARAMS, as.list(best[hp])), nrounds = as.integer(best$nrounds),
        siatka = siatka)
@@ -243,12 +250,8 @@ strojenie_xgb_panel <- function(panel, coords = NULL) {
   )
   wyniki <- lapply(names(kandydaci), function(nazwa) {
     cfg <- kandydaci[[nazwa]]
-    model <- xgb.train(
-      params = modifyList(XGB_PARAMS, cfg[setdiff(names(cfg), "nrounds")]),
-      data = xgb.DMatrix(as.matrix(train[, cechy]), label = train$dep),
-      nrounds = cfg$nrounds,
-      verbose = 0
-    )
+    model <- xgb_dopasuj(train, cechy, list(
+      params = modifyList(XGB_PARAMS, cfg[setdiff(names(cfg), "nrounds")]), nrounds = cfg$nrounds))
     pred <- as.numeric(predict(model, as.matrix(valid[, cechy])))
     data.frame(
       wariant = nazwa,
@@ -278,17 +281,11 @@ walidacja_antyprzeuczeniowa_xgb <- function(panel, coords = NULL,
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- P$d
   cechy <- P$cechy
-  wyniki <- list()
-
-  for (rok_test in lata_testowe) {
-    train <- d %>% filter(rok < rok_test)
-    test <- d %>% filter(rok == rok_test)
-    if (nrow(train) == 0 || nrow(test) == 0) next
-
-    pred_train <- as.numeric(predykcja_xgb(train, train, cechy))
-    pred_test <- as.numeric(predykcja_xgb(train, test, cechy))
+  foldy <- walidacja_kroczaca(d, lata_testowe, function(train, test, rok_test) {
+    pred_train <- predykcja_xgb(train, train, cechy)
+    pred_test <- predykcja_xgb(train, test, cechy)
     klasy <- metryki_klasyfikacji_depopulacji(test$dep, pred_test)
-    wyniki[[length(wyniki) + 1L]] <- data.frame(
+    data.frame(
       rok_test = rok_test,
       n_train = nrow(train),
       n_test = nrow(test),
@@ -302,9 +299,7 @@ walidacja_antyprzeuczeniowa_xgb <- function(panel, coords = NULL,
       klasy,
       stringsAsFactors = FALSE
     )
-  }
-
-  foldy <- bind_rows(wyniki)
+  })
   if (nrow(foldy) == 0) {
     stop("Brak foldów do walidacji antyprzeuczeniowej XGBoost.")
   }
@@ -339,12 +334,7 @@ ocena_modeli_panelowych <- function(panel, coords = NULL,
     d$y <- 0
   }
 
-  wyniki <- list()
-  for (rok_test in lata_testowe) {
-    train <- d %>% filter(rok < rok_test)
-    test  <- d %>% filter(rok == rok_test)
-    if (nrow(train) == 0 || nrow(test) == 0) next
-
+  surowe <- walidacja_kroczaca(d, lata_testowe, function(train, test, rok_test) {
     p_naive <- test$dep_lag1
     p_fe <- predykcja_fe(train, test, cechy)
     p_xgb <- predykcja_xgb(train, test, cechy)
@@ -377,9 +367,9 @@ ocena_modeli_panelowych <- function(panel, coords = NULL,
       `poprzedni rok` = p_naive,
       `XGBoost + korekta lokalna` = p_hyb
     )
-    for (nazwa in names(predykcje)) {
+    bind_rows(lapply(names(predykcje), function(nazwa) {
       p <- predykcje[[nazwa]]
-      wyniki[[length(wyniki) + 1L]] <- data.frame(
+      data.frame(
         rok = rok_test,
         model = nazwa,
         rmse = rmse(test$dep, p),
@@ -388,10 +378,8 @@ ocena_modeli_panelowych <- function(panel, coords = NULL,
         n_test = nrow(test),
         n_peryferyjne = sum(peryferyjne)
       )
-    }
-  }
-
-  surowe <- bind_rows(wyniki)
+    }))
+  })
   tabela <- surowe %>%
     group_by(model) %>%
     summarise(
@@ -417,9 +405,7 @@ MODELE_DET <- c(xgb = "XGBoost determinantów (bez dep_lag)",
 # -> krzywe ALE -> model łamany. Zostają cechy wyraźnie nieliniowe
 # (R² liniowe < 0,9) o niepomijalnym efekcie (rozpiętość ALE > 0,5‰).
 progi_ale <- function(train, cechy) {
-  m <- xgb.train(params = cfg_det_add()$params,
-                 data = xgb.DMatrix(as.matrix(train[, cechy]), label = train$dep),
-                 nrounds = cfg_det_add()$nrounds, verbose = 0)
+  m <- xgb_dopasuj(train, cechy, cfg_det_add())
   X <- as.data.frame(train[, cechy])
   zmienne <- c(names(PREDYKTORY_PANEL), cechy_statyczne(train))
   bind_rows(lapply(zmienne, function(v) ocena_nieliniowosci(ale_cecha(m, X, v)))) %>%
@@ -451,10 +437,8 @@ dopasuj_det <- function(train, cechy, typ = c("xgb", "enet", "enet_progi")) {
     attr(f, "fit") <- fit
     return(f)
   }
-  m <- xgb.train(params = cfg_det()$params,
-                 data = xgb.DMatrix(as.matrix(train[, cechy]), label = train$dep),
-                 nrounds = cfg_det()$nrounds, verbose = 0)
-  function(X) as.numeric(predict(m, as.matrix(X[, cechy, drop = FALSE])))
+  m <- xgb_dopasuj(train, cechy, cfg_det())
+  function(X) xgb_przewidz(m, X, cechy)
 }
 
 # Interakcje cech: nastrojony XGBoost determinantów (jeśli strojenie dałoby
@@ -471,9 +455,7 @@ xgb_cfg_interakcje <- function() {
 
 ranking_interakcji <- function(train, cechy) {
   cfg <- xgb_cfg_interakcje()
-  m <- xgb.train(params = cfg$params,
-                 data = xgb.DMatrix(as.matrix(train[, cechy]), label = train$dep),
-                 nrounds = cfg$nrounds, verbose = 0)
+  m <- xgb_dopasuj(train, cechy, cfg)
   I <- predict(m, xgb.DMatrix(as.matrix(train[, cechy])), predinteraction = TRUE)
   I <- I[, cechy, cechy, drop = FALSE]
   g <- sub("_lag[12]$", "", cechy); G <- unique(g[!g %in% c("rok", "x", "y")])
@@ -513,33 +495,29 @@ dopasuj_enet_interakcje <- function(train, cechy, K = 3) {
 ocena_interakcji <- function(panel, coords = NULL, lata_testowe = 2019:2024, K = c(1, 3, 5)) {
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
   ranking <- ranking_interakcji(P$d, P$cechy)
-  wyn <- list(); bl <- list(); pary <- list()
-  for (rok_test in lata_testowe) {
-    train <- P$d %>% filter(rok < rok_test); test <- P$d %>% filter(rok == rok_test)
+  wal <- walidacja_kroczaca_lista(P$d, lata_testowe, function(train, test, rok_test) {
     modele <- list(enet_progi = dopasuj_det(train, P$cechy, "enet_progi"))
     for (k in K) modele[[paste0("enet_progi_int", k)]] <- dopasuj_enet_interakcje(train, P$cechy, k)
     pr3 <- modele[[paste0("enet_progi_int", max(K))]]
-    pary[[length(pary) + 1]] <- attr(pr3, "pary") %>% mutate(rok_testowy = rok_test)
-    for (nm in names(modele)) {
-      p <- modele[[nm]](test)
-      wyn[[length(wyn) + 1]] <- data.frame(rok = rok_test, model = nm, rmse = rmse(test$dep, p))
-      bl[[length(bl) + 1]] <- data.frame(kod_powiatu = test$kod_powiatu, rok = rok_test, model = nm,
-                                          e2 = (test$dep - p)^2)
-    }
-  }
-  W <- bind_rows(wyn)
-  E <- bind_rows(bl) %>% tidyr::pivot_wider(names_from = model, values_from = e2)
+    pred <- lapply(modele, function(m) m(test))
+    list(
+      wyniki = bind_rows(lapply(names(modele), function(nm)
+        data.frame(rok = rok_test, model = nm, rmse = rmse(test$dep, pred[[nm]])))),
+      bledy = bind_rows(lapply(names(modele), function(nm)
+        data.frame(kod_powiatu = test$kod_powiatu, rok = rok_test, model = nm,
+                   e2 = (test$dep - pred[[nm]])^2))),
+      pary = attr(pr3, "pary") %>% mutate(rok_testowy = rok_test))
+  })
+  W <- wal$wyniki
+  E <- wal$bledy %>% tidyr::pivot_wider(names_from = model, values_from = e2)
   porown <- setNames(rep("enet_progi", length(K)), paste0("enet_progi_int", K))
   dm <- bind_rows(lapply(names(porown), function(a) {
-    E$r <- E[[a]] - E[[porown[[a]]]]
-    m <- fixest::feols(r ~ 1, data = E, cluster = ~kod_powiatu)
-    data.frame(model_a = a, model_b = porown[[a]], srednia_roznica = unname(coef(m)[1]),
-               p = unname(fixest::pvalue(m)[1]), lat_lepszy = sum(tapply(E$r, E$rok, mean) < 0))
+    cbind(data.frame(model_a = a, model_b = porown[[a]]), test_dm(E, E[[a]] - E[[porown[[a]]]]))
   }))
   tab <- W %>% group_by(model) %>% summarise(rmse_srednie = mean(rmse), .groups = "drop") %>%
     left_join(dm %>% select(model = model_a, wzgledem = model_b, srednia_roznica, p, lat_lepszy), by = "model")
   list(ranking = ranking, udzial = attr(ranking, "udzial_interakcji"), walidacja = tab,
-       pary_okna = bind_rows(pary), roczne = W)
+       pary_okna = wal$pary, roczne = W)
 }
 
 # Ocena modeli determinantów: walidacja krocząca + panelowe testy DM parami.
@@ -547,27 +525,20 @@ ocena_xgb_determinantow <- function(panel, coords = NULL,
                                     lata_testowe = 2019:2024) {
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
   d <- P$d
-  wyniki <- list(); bledy <- list(); progi <- list()
-
-  for (rok_test in lata_testowe) {
-    train <- d %>% filter(rok < rok_test)
-    test <- d %>% filter(rok == rok_test)
-    if (nrow(train) == 0 || nrow(test) == 0) next
-    for (typ in names(MODELE_DET)) {
-      f <- dopasuj_det(train, P$cechy, typ)
-      pred <- f(test)
-      if (!is.null(attr(f, "progi")))
-        progi[[length(progi) + 1L]] <- attr(f, "progi") %>% mutate(rok_testowy = rok_test)
-      wyniki[[length(wyniki) + 1L]] <- data.frame(
+  wal <- walidacja_kroczaca_lista(d, lata_testowe, function(train, test, rok_test) {
+    modele <- lapply(setNames(nm = names(MODELE_DET)), function(typ) dopasuj_det(train, P$cechy, typ))
+    pred <- lapply(modele, function(f) f(test))
+    list(
+      wyniki = bind_rows(lapply(names(modele), function(typ) data.frame(
         rok = rok_test, model = MODELE_DET[[typ]],
-        rmse = rmse(test$dep, pred), n_test = nrow(test))
-      bledy[[length(bledy) + 1L]] <- data.frame(
+        rmse = rmse(test$dep, pred[[typ]]), n_test = nrow(test)))),
+      bledy = bind_rows(lapply(names(modele), function(typ) data.frame(
         kod_powiatu = test$kod_powiatu, rok = rok_test, typ = typ,
-        e2 = (test$dep - pred)^2)
-    }
-  }
-
-  surowe <- bind_rows(wyniki)
+        e2 = (test$dep - pred[[typ]])^2))),
+      progi = bind_rows(lapply(modele, function(f)
+        if (!is.null(attr(f, "progi"))) attr(f, "progi") %>% mutate(rok_testowy = rok_test))))
+  })
+  surowe <- wal$wyniki
   tabela <- surowe %>%
     group_by(model) %>%
     summarise(
@@ -578,17 +549,13 @@ ocena_xgb_determinantow <- function(panel, coords = NULL,
     ) %>%
     arrange(rmse_srednie)
   # panelowy test Diebolda-Mariano: różnica kwadratów błędów A - B
-  E <- bind_rows(bledy) %>% tidyr::pivot_wider(names_from = typ, values_from = e2)
+  E <- wal$bledy %>% tidyr::pivot_wider(names_from = typ, values_from = e2)
   pary <- list(c("enet", "xgb"), c("enet_progi", "enet"), c("enet_progi", "xgb"))
   attr(tabela, "dm") <- bind_rows(lapply(pary, function(pr) {
-    E$roznica <- E[[pr[1]]] - E[[pr[2]]]
-    m_dm <- fixest::feols(roznica ~ 1, data = E, cluster = ~kod_powiatu)
-    data.frame(model_a = MODELE_DET[[pr[1]]], model_b = MODELE_DET[[pr[2]]],
-               srednia_roznica = unname(coef(m_dm)[1]),
-               p = unname(fixest::pvalue(m_dm)[1]),
-               lat_lepszy = sum(tapply(E$roznica, E$rok, mean) < 0))
+    cbind(data.frame(model_a = MODELE_DET[[pr[1]]], model_b = MODELE_DET[[pr[2]]]),
+          test_dm(E, E[[pr[1]]] - E[[pr[2]]]))
   }))
-  attr(tabela, "progi") <- bind_rows(progi)
+  attr(tabela, "progi") <- wal$progi
   attr(tabela, "wyniki_roczne") <- surowe
   tabela
 }
@@ -606,24 +573,20 @@ porownanie_waznosci_modeli <- function(panel, coords = NULL,
   grupy <- c(setNames(lapply(preds, function(nm) paste0(nm, c("_lag1", "_lag2"))), preds),
              setNames(as.list(cechy_statyczne(d)), cechy_statyczne(d)))
   set.seed(20261104)
-  wyniki <- list()
-  for (typ in c("xgb", "enet")) for (rok_test in lata_testowe) {
-    train <- d %>% filter(rok < rok_test)
-    test <- d %>% filter(rok == rok_test)
-    if (nrow(train) == 0 || nrow(test) == 0) next
-    przewidz <- dopasuj_det(train, P$cechy, typ)
-    base <- rmse(test$dep, przewidz(test))
-    for (g in names(grupy)) {
-      delty <- replicate(n_permutacji, {
-        idx <- sample(nrow(test)); tp <- test
-        for (k in grupy[[g]]) tp[[k]] <- test[[k]][idx]
-        rmse(test$dep, przewidz(tp)) - base
-      })
-      wyniki[[length(wyniki) + 1L]] <- data.frame(
-        typ = typ, rok = rok_test, cecha = g, delta_rmse = mean(delty))
-    }
-  }
-  tab <- bind_rows(wyniki) %>%
+  wyniki <- bind_rows(lapply(c("xgb", "enet"), function(typ)
+    walidacja_kroczaca(d, lata_testowe, function(train, test, rok_test) {
+      przewidz <- dopasuj_det(train, P$cechy, typ)
+      base <- rmse(test$dep, przewidz(test))
+      bind_rows(lapply(names(grupy), function(g) {
+        delty <- replicate(n_permutacji, {
+          idx <- sample(nrow(test)); tp <- test
+          for (k in grupy[[g]]) tp[[k]] <- test[[k]][idx]
+          rmse(test$dep, przewidz(tp)) - base
+        })
+        data.frame(typ = typ, rok = rok_test, cecha = g, delta_rmse = mean(delty))
+      }))
+    })))
+  tab <- wyniki %>%
     group_by(typ, cecha) %>%
     summarise(delta = mean(delta_rmse), .groups = "drop") %>%
     tidyr::pivot_wider(names_from = typ, values_from = delta) %>%
@@ -645,52 +608,26 @@ ocena_permutacyjna_determinantow <- function(panel, coords = NULL,
                                              n_permutacji = 3) {
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
   d <- P$d
-  wyniki <- list()
+  cechy <- P$cechy
   set.seed(20261024)
-
-  for (rok_test in lata_testowe) {
-    train <- d %>% filter(rok < rok_test)
-    test <- d %>% filter(rok == rok_test)
-    if (nrow(train) == 0 || nrow(test) == 0) next
-    {
-      nazwa <- "XGBoost determinantów (bez dep_lag)"
-      cechy <- P$cechy
-      model <- xgb.train(
-        params = cfg_det()$params,
-        data = xgb.DMatrix(as.matrix(train[, cechy]), label = train$dep),
-        nrounds = cfg_det()$nrounds,
-        verbose = 0
-      )
-      x_test <- as.matrix(test[, cechy])
-      pred_base <- as.numeric(predict(model, x_test))
-      rmse_base <- rmse(test$dep, pred_base)
-      rmse_base_per <- NA_real_
-
-      for (cecha in cechy) {
-        delty <- numeric(n_permutacji)
-        delty_per <- numeric(n_permutacji)
-        for (j in seq_len(n_permutacji)) {
-          x_perm <- x_test
-          x_perm[, cecha] <- sample(x_perm[, cecha], replace = FALSE)
-          pred_perm <- as.numeric(predict(model, x_perm))
-          delty[j] <- rmse(test$dep, pred_perm) - rmse_base
-          delty_per[j] <- NA_real_
-        }
-        wyniki[[length(wyniki) + 1L]] <- data.frame(
-          rok = rok_test,
-          model = nazwa,
-          cecha = cecha,
-          delta_rmse = mean(delty),
-          delta_rmse_peryferyjne = mean(delty_per),
-          rmse_bazowe = rmse_base,
-          rmse_bazowe_peryferyjne = rmse_base_per,
-          n_permutacji = n_permutacji
-        )
-      }
-    }
-  }
-
-  surowe <- bind_rows(wyniki)
+  surowe <- walidacja_kroczaca(d, lata_testowe, function(train, test, rok_test) {
+    model <- xgb_dopasuj(train, cechy, cfg_det())
+    x_test <- as.matrix(test[, cechy])
+    rmse_base <- rmse(test$dep, as.numeric(predict(model, x_test)))
+    bind_rows(lapply(cechy, function(cecha) {
+      delty <- vapply(seq_len(n_permutacji), function(j) {
+        x_perm <- x_test
+        x_perm[, cecha] <- sample(x_perm[, cecha], replace = FALSE)
+        rmse(test$dep, as.numeric(predict(model, x_perm))) - rmse_base
+      }, numeric(1))
+      # kolumny *_peryferyjne pozostają puste (cała próba to peryferie);
+      # zostawione dla zgodności formatu plików wynikowych
+      data.frame(rok = rok_test, model = "XGBoost determinantów (bez dep_lag)", cecha = cecha,
+                 delta_rmse = mean(delty), delta_rmse_peryferyjne = NA_real_,
+                 rmse_bazowe = rmse_base, rmse_bazowe_peryferyjne = NA_real_,
+                 n_permutacji = n_permutacji)
+    }))
+  })
   surowe %>%
     group_by(model, cecha) %>%
     summarise(
@@ -849,14 +786,9 @@ ocena_xgb_przestrzennego <- function(panel, coords,
 q90_bledow_xgb <- function(panel, coords = NULL, lata_testowe = 2019:2024, poziom = 0.90) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- P$d
-  bledy <- list()
-  for (rok_test in lata_testowe) {
-    train <- d %>% filter(rok < rok_test)
-    test <- d %>% filter(rok == rok_test)
-    if (nrow(train) == 0 || nrow(test) == 0) next
-    bledy[[length(bledy) + 1L]] <- abs(test$dep - predykcja_xgb(train, test, P$cechy))
-  }
-  unname(quantile(unlist(bledy), probs = poziom, na.rm = TRUE, type = 8))
+  bledy <- walidacja_kroczaca(d, lata_testowe, function(train, test, rok_test)
+    data.frame(blad_abs = abs(test$dep - predykcja_xgb(train, test, P$cechy))))
+  unname(quantile(bledy$blad_abs, probs = poziom, na.rm = TRUE, type = 8))
 }
 
 moran_i <- function(z, W, n_permutacji = 199, seed = 1) {
@@ -1147,9 +1079,7 @@ xgb_within <- function(train, test, cechy, cfg) {
   tr <- odchyl(train); te <- odchyl(test)
   tr$dep <- tr$dep - tr$m_dep
   cechy_w <- c("rok", zmienne)
-  m <- xgb.train(params = cfg$params, nrounds = cfg$nrounds, verbose = 0,
-                 data = xgb.DMatrix(as.matrix(tr[, cechy_w]), label = tr$dep))
-  te$m_dep + as.numeric(predict(m, as.matrix(te[, cechy_w])))
+  te$m_dep + xgb_przewidz(xgb_dopasuj(tr, cechy_w, cfg), te, cechy_w)
 }
 
 grf_predykcja <- function(train, test, cechy, k = 30, waga_lokalna = 0.5,
@@ -1192,9 +1122,8 @@ ocena_wyboru_modelu <- function(pred) {
   E <- bind_rows(pred %>% filter(rok %in% wybor$rok), proc)
   W <- E %>% select(kod_powiatu, rok, model, e2) %>% tidyr::pivot_wider(names_from = model, values_from = e2)
   dm <- function(a, b, dane) {
-    dane$r <- dane[[a]] - dane[[b]]
-    m <- fixest::feols(r ~ 1, data = dane, cluster = ~kod_powiatu)
-    c(roznica = unname(coef(m)[1]), p = unname(fixest::pvalue(m)[1]))
+    t <- test_dm(dane, dane[[a]] - dane[[b]])
+    c(roznica = t$srednia_roznica, p = t$p)
   }
   tab_z <- E %>% group_by(model, rok) %>% summarise(r = sqrt(mean(e2)), .groups = "drop") %>%
     group_by(model) %>% summarise(rmse = mean(r), .groups = "drop") %>% arrange(rmse)
@@ -1208,12 +1137,11 @@ ocena_wyboru_modelu <- function(pred) {
   W2 <- pred %>% filter(rok >= 2023) %>% select(kod_powiatu, rok, model, e2) %>%
     tidyr::pivot_wider(names_from = model, values_from = e2)
   d_ho <- dm(holdout$model[1], "FE panelowy", W2)
-  write.csv(wybor, file.path(OUT, "wybor_modelu_zagniezdzony.csv"), row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(tab_z, file.path(OUT, "wybor_modelu_zagniezdzony_rmse.csv"), row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(rbind(attr_z, data.frame(porownanie = paste(holdout$model[1], "vs FE panelowy (2023-2024)"),
-                                     srednia_roznica = d_ho[1], p = d_ho[2])),
-            file.path(OUT, "wybor_modelu_testy.csv"), row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(holdout, file.path(OUT, "wybor_modelu_holdout_2023_2024.csv"), row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(wybor, "wybor_modelu_zagniezdzony.csv")
+  zapisz(tab_z, "wybor_modelu_zagniezdzony_rmse.csv")
+  zapisz(rbind(attr_z, data.frame(porownanie = paste(holdout$model[1], "vs FE panelowy (2023-2024)"),
+                                     srednia_roznica = d_ho[1], p = d_ho[2])), "wybor_modelu_testy.csv")
+  zapisz(holdout, "wybor_modelu_holdout_2023_2024.csv")
   invisible(list(wybor = wybor, zagniezdzony = tab_z, holdout = holdout))
 }
 
@@ -1255,13 +1183,10 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
       sprintf("alpha=%.1f, lambda=%.4f", en_s$alpha, en_s$s)),
     rmse_walidacja_2017_2018 = c(cfg_xgb$siatka$rmse_walidacja[1], cfg_rf$rmse_walidacja,
                                  cfg_grf$rmse_walidacja, cfg_mlp$rmse_walidacja, NA))
-  write.csv(strojenie_tab, file.path(OUT, "strojenie_modeli_ml.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(strojenie_tab, "strojenie_modeli_ml.csv")
 
   xgb_cfg <- function(train, test, cechy, cfg) {
-    m <- xgb.train(params = cfg$params, nrounds = cfg$nrounds, verbose = 0,
-                   data = xgb.DMatrix(as.matrix(train[, cechy]), label = train$dep))
-    as.numeric(predict(m, as.matrix(test[, cechy])))
+    predykcja_xgb(train, test, cechy, cfg)
   }
   pred_rf <- function(train, test, cechy) rf_dopasuj(train, test, cechy, cfg_rf)
   # alpha i lambda dobierane na 2-3 ostatnich latach uczących (bez mieszania lat)
@@ -1275,9 +1200,7 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
               c(cechy, paste0("prog_", pr$cecha)))
   }
 
-  pred <- bind_rows(lapply(lata_testowe, function(rok_test) {
-    train <- d %>% filter(rok < rok_test)
-    test <- d %>% filter(rok == rok_test)
+  pred <- walidacja_kroczaca(d, lata_testowe, function(train, test, rok_test) {
     p_fe <- predykcja_fe(train, test, cechy)
     p_xgb_sr <- predykcja_xgb(train, test, cechy_sr)
     p <- list(
@@ -1306,9 +1229,8 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
     bind_rows(lapply(names(p), function(nm)
       data.frame(kod_powiatu = test$kod_powiatu, rok = rok_test,
                  dep = test$dep, model = nm, pred = p[[nm]])))
-  }))
-  write.csv(pred, file.path(OUT, "porownanie_modeli_ml_predykcje.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  })
+  zapisz(pred, "porownanie_modeli_ml_predykcje.csv")
 
   ref <- pred %>% filter(model == "FE panelowy") %>%
     select(kod_powiatu, rok, p_fe = pred)
@@ -1317,8 +1239,8 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
     mutate(roznica = (dep - pred)^2 - (dep - p_fe)^2) %>%
     group_by(model) %>%
     group_modify(~ {
-      t <- fixest::feols(roznica ~ 1, data = .x, cluster = ~kod_powiatu)
-      data.frame(dm_srednia_roznica = unname(coef(t)), dm_p = unname(pvalue(t)))
+      t <- test_dm(.x, .x$roznica)
+      data.frame(dm_srednia_roznica = t$srednia_roznica, dm_p = t$p)
     }) %>% ungroup() %>%
     mutate(dm_p_holm = p.adjust(dm_p, method = "holm"))
   # bezpośrednie porównanie hybrydy z czystym elastic net (bez korekty - jedno
@@ -1328,12 +1250,10 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
     tidyr::pivot_wider(names_from = model, values_from = pred)
   hyb$roznica <- (hyb$dep - hyb[["Hybryda: elastic net + progi z ALE"]])^2 -
     (hyb$dep - hyb[["Elastic net"]])^2
-  t_h <- fixest::feols(roznica ~ 1, data = hyb, cluster = ~kod_powiatu)
-  write.csv(data.frame(porownanie = "Hybryda vs elastic net (prognoza)",
-                       srednia_roznica = unname(coef(t_h)), p = unname(pvalue(t_h)),
-                       lat_lepsza = sum(tapply(hyb$roznica, hyb$rok, mean) < 0)),
-            file.path(OUT, "prognoza_dm_hybryda_vs_enet.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  t_h <- test_dm(hyb, hyb$roznica)
+  zapisz(data.frame(porownanie = "Hybryda vs elastic net (prognoza)",
+                    srednia_roznica = t_h$srednia_roznica, p = t_h$p, lat_lepsza = t_h$lat_lepszy),
+         "prognoza_dm_hybryda_vs_enet.csv")
 
   roczne <- pred %>% group_by(model, rok) %>%
     summarise(r = rmse(dep, pred), .groups = "drop")
@@ -1344,8 +1264,7 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
               lat_lepszy_od_FE = sum(r < r_fe), .groups = "drop") %>%
     left_join(dm, by = "model") %>%
     arrange(rmse_srednie)
-  write.csv(tabela, file.path(OUT, "porownanie_modeli_ml.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(tabela, "porownanie_modeli_ml.csv")
   ocena_wyboru_modelu(pred)
   attr(tabela, "mlp") <- cfg_mlp
   attr(tabela, "predykcje") <- pred
@@ -1410,18 +1329,14 @@ ocena_nieliniowosci <- function(krzywa) {
 
 analiza_nieliniowosci <- function(panel, coords) {
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
-  model <- xgb.train(params = cfg_det_add()$params, nrounds = cfg_det_add()$nrounds,
-                     verbose = 0,
-                     data = xgb.DMatrix(as.matrix(P$d[, P$cechy]), label = P$d$dep))
+  model <- xgb_dopasuj(P$d, P$cechy, cfg_det_add())
   X <- as.data.frame(P$d[, P$cechy])
   zmienne <- c(names(PREDYKTORY_PANEL), cechy_statyczne(P$d))
   krzywe <- bind_rows(lapply(zmienne, function(v) ale_cecha(model, X, v)))
   ocena <- bind_rows(lapply(split(krzywe, krzywe$cecha), ocena_nieliniowosci)) %>%
     arrange(desc(zakres_efektu))
-  write.csv(krzywe, file.path(OUT, "nieliniowosci_ale.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(ocena, file.path(OUT, "nieliniowosci_ocena.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(krzywe, "nieliniowosci_ale.csv")
+  zapisz(ocena, "nieliniowosci_ocena.csv")
 
   kol <- krzywe %>% mutate(etykieta = factor(etykieta(cecha),
                                              levels = etykieta(ocena$cecha)))
@@ -1488,8 +1403,7 @@ walidacja_przestrzenna <- function(panel, coords, granice, n_blokow = 10) {
   }))
   wynik <- pred %>% group_by(schemat, model) %>%
     summarise(rmse = rmse(dep, pred), mae = mae(dep, pred), n = n(), .groups = "drop")
-  write.csv(wynik, file.path(OUT, "walidacja_przestrzenna.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(wynik, "walidacja_przestrzenna.csv")
 
   g <- merge(granice, cent %>% select(kod_powiatu, blok), by = "kod_powiatu")
   p <- ggplot() +

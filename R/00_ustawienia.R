@@ -136,6 +136,42 @@ rmse <- function(y, p) sqrt(mean((y - p)^2))
 # Średni błąd bezwzględny.
 mae <- function(y, p) mean(abs(y - p))
 
+# Dla każdego roku testowego dzieli dane na uczące (lata wcześniejsze) i testowe
+# (ten rok) i wywołuje ocen(train, test, rok_test). Lata bez danych pomija.
+# To schemat walidacji kroczącej ex ante: model nigdy nie widzi roku, który ocenia.
+po_latach_testowych <- function(d, lata_testowe, ocen) {
+  wyniki <- lapply(lata_testowe, function(rok_test) {
+    train <- d %>% filter(rok < rok_test)
+    test <- d %>% filter(rok == rok_test)
+    if (nrow(train) == 0 || nrow(test) == 0) return(NULL)
+    ocen(train, test, rok_test)
+  })
+  Filter(Negate(is.null), wyniki)
+}
+
+# Walidacja krocząca, gdy ocena jednego roku zwraca tabelę: tabele z lat sklejone.
+walidacja_kroczaca <- function(d, lata_testowe, ocen) {
+  bind_rows(po_latach_testowych(d, lata_testowe, ocen))
+}
+
+# Walidacja krocząca, gdy ocena jednego roku zwraca listę tabel (np. wyniki
+# i błędy): każda tabela sklejona osobno z wszystkich lat.
+walidacja_kroczaca_lista <- function(d, lata_testowe, ocen) {
+  lata <- po_latach_testowych(d, lata_testowe, ocen)
+  lapply(setNames(nm = names(lata[[1]])), function(n) bind_rows(lapply(lata, `[[`, n)))
+}
+
+# Panelowy test Diebolda-Mariano: czy średnia różnica kwadratów błędów dwóch
+# modeli (A - B) różni się od zera. Regresja różnicy na stałą z błędami
+# standardowymi klastrowanymi po powiecie; ujemna różnica = model A dokładniejszy.
+# lat_lepszy = w ilu latach średnia różnica jest ujemna.
+test_dm <- function(dane, roznica) {
+  dane$roznica_dm <- roznica
+  m <- fixest::feols(roznica_dm ~ 1, data = dane, cluster = ~kod_powiatu)
+  data.frame(srednia_roznica = unname(coef(m)[1]), p = unname(fixest::pvalue(m)[1]),
+             lat_lepszy = sum(tapply(roznica, dane$rok, mean) < 0))
+}
+
 # Zapisuje tabelę do outputs/ jako CSV w UTF-8, bez numerów wierszy.
 zapisz <- function(df, plik) {
   write.csv(df, file.path(OUT, plik), row.names = FALSE, fileEncoding = "UTF-8")

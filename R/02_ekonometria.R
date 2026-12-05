@@ -221,16 +221,11 @@ ekonometria_przestrzenna <- function(panel_all, granice) {
   imp <- tryCatch(bind_rows(efekty("SAR"), efekty("SDM")),
                   error = function(e) { message("Impacts: ", conditionMessage(e)); NULL })
 
-  write.csv(moran_fe, file.path(OUT, "przestrzenne_moran_reszt_FE.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(lm_testy, file.path(OUT, "przestrzenne_testy_LM.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(wsp, file.path(OUT, "przestrzenne_modele_SAR_SEM.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  if (!is.null(wald)) write.csv(wald, file.path(OUT, "przestrzenne_test_Walda_SDM.csv"),
-                                row.names = FALSE, fileEncoding = "UTF-8")
-  if (!is.null(imp)) write.csv(imp, file.path(OUT, "przestrzenne_impacts.csv"),
-                               row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(moran_fe, "przestrzenne_moran_reszt_FE.csv")
+  zapisz(lm_testy, "przestrzenne_testy_LM.csv")
+  zapisz(wsp, "przestrzenne_modele_SAR_SEM.csv")
+  if (!is.null(wald)) zapisz(wald, "przestrzenne_test_Walda_SDM.csv")
+  if (!is.null(imp)) zapisz(imp, "przestrzenne_impacts.csv")
   list(moran = moran_fe, lm = lm_testy, wsp = wsp, wald = wald, imp = imp,
        n_powiatow = length(kody), sasiedzi_sr = mean(spdep::card(nb)))
 }
@@ -294,8 +289,7 @@ analiza_wrazliwosci_lekarze <- function(panel) {
     p_lekarze = c(pvalue(model0)[["lekarze_10tys_z"]],
                   pvalue(model1)[["lekarze_10tys_z"]])
   )
-  write.csv(porownanie, file.path(OUT, "analiza_wrazliwosci_lekarze.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(porownanie, "analiza_wrazliwosci_lekarze.csv")
   invisible(porownanie)
 }
 

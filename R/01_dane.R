@@ -135,8 +135,7 @@ wplyw_korekty_na_klasy <- function(klasy, coords) {
     peryferyjne = sum(por$klasa == "peryferyjne"),
     weszly_do_peryferii = sum(por$klasa == "peryferyjne" & por$klasa_bez != "peryferyjne"),
     wyszly_z_peryferii = sum(por$klasa != "peryferyjne" & por$klasa_bez == "peryferyjne"))
-  write.csv(wynik, file.path(OUT, "korekta_wplyw_na_klasy.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(wynik, "korekta_wplyw_na_klasy.csv")
   wynik
 }
 
@@ -159,8 +158,7 @@ raport_jakosci_danych <- function(panel) {
       stringsAsFactors = FALSE
     )
   }))
-  write.csv(podsumowanie, file.path(OUT, "kontrola_jakosci_zmiennych.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(podsumowanie, "kontrola_jakosci_zmiennych.csv")
   podsumowanie
 }
 
@@ -379,11 +377,8 @@ audyt_pokrycia_zrodel <- function() {
                unikalne_klucze = nrow(klucze_ml),
                duplikaty_klucza = nrow(ml) - nrow(klucze_ml))
   )
-  write.csv(podsumowanie, file.path(OUT, "audyt_pokrycia_zrodel.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(filter(wszystkie, status != "wspolny_klucz"),
-            file.path(OUT, "brakujace_klucze_zrodel.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(podsumowanie, "audyt_pokrycia_zrodel.csv")
+  zapisz(filter(wszystkie, status != "wspolny_klucz"), "brakujace_klucze_zrodel.csv")
   invisible(podsumowanie)
 }
 
@@ -402,8 +397,7 @@ raportuj_zakresy_modeli <- function(panel, d, d_panel) {
       "Complete-case po utworzeniu opóźnień; pierwsze dwa lata odpadają."
     )
   ) %>%
-    write.csv(file.path(OUT, "zakresy_modeli.csv"),
-              row.names = FALSE, fileEncoding = "UTF-8")
+    zapisz("zakresy_modeli.csv")
 }
 
 # Etap 1: buduje panel powiatów (dane, korekty, zmienne pochodne, odległości),

@@ -295,11 +295,7 @@ wykresy_artefaktow <- function(df) {
   ggsave(file.path(OUT, "wykres_artefakty_trend.png"), p_trend,
          width = 9, height = 4.5, dpi = 130)
 
-  write.csv(
-    trend %>% distinct(rok, n_artefaktow),
-    file.path(OUT, "artefakty_rocznie.csv"),
-    row.names = FALSE, fileEncoding = "UTF-8"
-  )
+  zapisz(trend %>% distinct(rok, n_artefaktow), "artefakty_rocznie.csv")
 }
 
 # Etap 7: statyczne mapy klas, prognozy i scenariusza pakietowego (PNG).

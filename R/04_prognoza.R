@@ -79,11 +79,8 @@ porownaj_prognoze_bez_roku <- function(panel, coords, prognoza_z_rokiem, q90,
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- dodaj_sr_dep_hist(P$d, panel)
   cechy <- c(P$cechy, "sr_dep_hist")
-  rmse_walidacji <- function(cechy) mean(sapply(lata_testowe, function(r) {
-    fit <- enet_dopasuj(d %>% filter(rok < r), cechy)
-    test <- d %>% filter(rok == r)
-    sqrt(mean((test$dep - enet_przewidz(fit, test))^2))
-  }))
+  rmse_walidacji <- function(cechy) mean(walidacja_kroczaca(d, lata_testowe, function(train, test, rok_test)
+    data.frame(rmse = rmse(test$dep, enet_przewidz(enet_dopasuj(train, cechy), test))))$rmse)
   rk_z <- ranking_ryzyka_depopulacji(prognoza_z_rokiem)
   rk_b <- ranking_ryzyka_depopulacji(prognoza_bez)
   zg <- inner_join(rk_z %>% select(kod_powiatu, r_z = ranking_ryzyka),
@@ -97,8 +94,7 @@ porownaj_prognoze_bez_roku <- function(panel, coords, prognoza_z_rokiem, q90,
                               mean(prognoza_bez$prognoza_zmiany_ludnosci_1000[prognoza_bez$rok == 2030])),
     korelacja_spearmana_rankingow = cor(zg$r_z, zg$r_b, method = "spearman"),
     wspolne_w_top20 = sum(zg$r_z <= 20 & zg$r_b <= 20))
-  write.csv(wynik, file.path(OUT, "prognoza_bez_cechy_rok.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(wynik, "prognoza_bez_cechy_rok.csv")
   wynik
 }
 
@@ -120,10 +116,8 @@ porownaj_sciezki_predyktorow <- function(panel, coords, prognoza_trend, q90) {
     max_zmiana_pct = max(rk[[w]]$skumulowana_zmiana_2025_2030_pct)))) %>%
     mutate(korelacja_spearmana_rankingow = cor(zg$r_trend, zg$r_stale, method = "spearman"),
            wspolne_w_top20 = sum(zg$r_trend <= 20 & zg$r_stale <= 20))
-  write.csv(wynik, file.path(OUT, "prognoza_warianty_predyktorow.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
-  write.csv(prognoza_stale, file.path(OUT, "prognoza_stale_predyktory.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(wynik, "prognoza_warianty_predyktorow.csv")
+  zapisz(prognoza_stale, "prognoza_stale_predyktory.csv")
   wynik
 }
 
@@ -154,10 +148,8 @@ prognoza_do_2030 <- function(panel, coords = NULL, rok_koncowy = 2030,
     fit <- enet_dopasuj(d, cechy)
     przewidz <- function(X) enet_przewidz(fit, X)
   } else {
-    fit <- xgb.train(params = cfg_prognoza()$params,
-                     data = xgb.DMatrix(as.matrix(d[, cechy]), label = d$dep),
-                     nrounds = cfg_prognoza()$nrounds, verbose = 0)
-    przewidz <- function(X) as.numeric(predict(fit, as.matrix(X[, cechy, drop = FALSE])))
+    fit <- xgb_dopasuj(d, cechy, cfg_prognoza())
+    przewidz <- function(X) xgb_przewidz(fit, X, cechy)
   }
 
   zakres <- lapply(setNames(preds, preds), function(nm)
@@ -268,8 +260,7 @@ porownanie_klas <- function(panel_all, coords, granice) {
     summarise(mediana_dep = median(dep, na.rm = TRUE),
               udzial_spadkow = mean(dep < 0, na.rm = TRUE),
               .groups = "drop")
-  write.csv(trend, file.path(OUT, "klasy_trend.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(trend, "klasy_trend.csv")
   p <- ggplot(trend, aes(rok, mediana_dep, colour = klasa)) +
     geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") +
     geom_line(linewidth = 1.1) + geom_point() +
@@ -292,8 +283,7 @@ porownanie_klas <- function(panel_all, coords, granice) {
                p = unname(pvalue(mod)), r2_within = r2(mod, "wr2"),
                n = nobs(mod))
   }))
-  write.csv(fe_klasy, file.path(OUT, "klasy_fe_wspolczynniki.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(fe_klasy, "klasy_fe_wspolczynniki.csv")
 
   # (c) walidacja krocząca na pełnym panelu, błąd raportowany wg klas
   P <- przygotuj_dane_xgb_panel(panel_all, coords)
@@ -316,8 +306,7 @@ porownanie_klas <- function(panel_all, coords, granice) {
     summarise(rmse = rmse(dep, pred), mae = mae(dep, pred), n = n(),
               .groups = "drop") %>%
     arrange(klasa, rmse)
-  write.csv(ocena, file.path(OUT, "klasy_ocena_modeli.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(ocena, "klasy_ocena_modeli.csv")
 
   # (d) prognoza 2025-2030 dla wszystkich powiatów (model uczony na całości).
   # Model wybierany według łącznego RMSE na pełnym panelu: XGBoost vs elastic net.
@@ -330,8 +319,7 @@ porownanie_klas <- function(panel_all, coords, granice) {
   message(sprintf("Prognoza 380 powiatów: %s (RMSE XGBoost %.3f, elastic net %.3f)",
                   kol, rmse_xgb, rmse_en))
   rank_all <- dolacz_nazwy_powiatow(ranking_ryzyka_depopulacji(prog))
-  write.csv(rank_all, file.path(OUT, "prognoza_wszystkie_powiaty_2030.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(rank_all, "prognoza_wszystkie_powiaty_2030.csv")
   podsum <- rank_all %>%
     group_by(klasa) %>%
     summarise(powiaty = n(),
@@ -340,8 +328,7 @@ porownanie_klas <- function(panel_all, coords, granice) {
               odsetek_ubytek_ponad_5pct = mean(skumulowana_zmiana_2025_2030_pct < -5),
               odsetek_wzrost = mean(skumulowana_zmiana_2025_2030_pct > 0),
               .groups = "drop")
-  write.csv(podsum, file.path(OUT, "klasy_prognoza_podsumowanie.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(podsum, "klasy_prognoza_podsumowanie.csv")
 
   g <- merge(granice, rank_all %>% select(kod_powiatu, skumulowana_zmiana_2025_2030_pct),
              by = "kod_powiatu", all.x = TRUE)
@@ -409,12 +396,10 @@ typologia_rozwoju <- function(panel_all, prognoza_all, granice) {
       typ = factor(typ, levels = c("spirala marginalizacji", "ryzyko stagnacji",
                                    "kurczenie z poprawą gospodarczą",
                                    "potencjał rozwojowy")))
-  write.csv(typ, file.path(OUT, "typologia_rozwoju.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(typ, "typologia_rozwoju.csv")
   tab <- typ %>% count(klasa, typ) %>% group_by(klasa) %>%
     mutate(udzial = n / sum(n)) %>% ungroup()
-  write.csv(tab, file.path(OUT, "typologia_rozwoju_klasy.csv"),
-            row.names = FALSE, fileEncoding = "UTF-8")
+  zapisz(tab, "typologia_rozwoju_klasy.csv")
 
   g <- merge(granice, typ %>% select(kod_powiatu, typ), by = "kod_powiatu", all.x = TRUE)
   p <- ggplot(g) +
