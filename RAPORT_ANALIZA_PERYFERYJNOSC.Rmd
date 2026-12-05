@@ -156,6 +156,14 @@ Do dalszej analizy trafia najniższy tercyl (`r n_pow` powiatów peryferyjnych).
 Klasyfikacja opiera się na okresie bazowym, a nie na roku 2024. Klasa z 2024 r. odzwierciedlałaby
 już skutki depopulacji, którą następnie modelujemy, czyli próba byłaby dobrana na podstawie wyniku.
 
+**Korekta powiatów jednoimiennych.** W źródłowym zbiorze dane o bezrobociu, płacach i podmiotach REGON
+zostały dołączone po nazwie powiatu, a nie po kodzie. 10 par powiatów o tej samej nazwie (np. brzeski
+w opolskim i w małopolskim, tomaszowski w lubelskim i w łódzkim) dostało więc wartości obu powiatów naraz,
+a po agregacji ich średnią. Właściwe wartości ustaliliśmy na podstawie Banku Danych Lokalnych GUS
+(plik `korekta_powiaty_jednoimienne_bdl.csv`). Bezrobocie i płace z GUS są dokładnie równe jednej z dwóch
+wersji w zbiorze. Dla REGON wyższą wersję przypisujemy powiatowi, który według GUS ma więcej podmiotów.
+Korekta zmieniła klasę 14 z 380 powiatów, a w próbie peryferyjnej wymieniła 3 ze 127.
+
 ```{r}
 kl <- klasy %>% mutate(klasa_pl = factor(pl_klasa[klasa], levels = pl_klasa))
 mapa(kl, "klasa_pl", colorFactor(c("#b2182b", "#f4a582", "#4393c3"), levels = pl_klasa, na.color = "#e3e3e3"),
@@ -315,8 +323,8 @@ xgb_p <- ml$dm_p_holm[ml$model == "XGBoost"]
    o mieszkańców, rola zamożnego otoczenia), a nie **prognozować** dokładniej.
 
 6. **Hybryda z progami ALE nie poprawia prognozy:** `r hp <- wcz("prognoza_dm_hybryda_vs_enet.csv"); sprintf("RMSE %s‰ wobec %s‰ dla czystego elastic net (test DM: różnica %s, p = %s, lepsza w %d z 6 lat).", f2(ml$rmse_srednie[grepl("^Hybryda", ml$model)], 3), f2(ml$rmse_srednie[ml$model == "Elastic net"], 3), f2(hp$srednia_roznica, 3), f2(hp$p, 3), hp$lat_lepsza)`
-   W modelu determinantów progi obniżają błąd w 5 z 6 lat (sekcja niżej), ale gdy model zna zmianę ludności z poprzednich lat,
-   nie wnoszą nowej informacji, bo efekt starzenia i odległości jest już w tej historii. Dlatego **mapę
+   W modelu determinantów progi dają niższy błąd w `r det_dm$lat_lepszy[grepl("^Hybryda", det_dm$model_a) & grepl("^Elastic", det_dm$model_b)]` z 6 lat (sekcja niżej), a gdy model zna zmianę ludności z poprzednich lat,
+   tym bardziej nie wnoszą nowej informacji, bo efekt starzenia i odległości jest już w tej historii. Dlatego **mapę
    przyszłości liczy czysty elastic net**, a hybryda służy do scenariuszy, w których historia depopulacji
    jest celowo pominięta.
 
@@ -445,15 +453,23 @@ kable(bind_rows(fmt_cfg(head(st_det, 5)) %>% mutate(Rola = c("XGBoost determinan
 Strojenie wybrało drzewa o głębokości `r st_det$max_depth[1]`. W latach testowych 2019–2024 XGBoost determinantów
 ma teraz RMSE `r f2(det_x, 3)`‰ zamiast 2,571‰. Elastic net ma `r f2(det_e, 3)`‰, więc strojenie wyraźnie zmniejszyło przewagę modelu liniowego`r if (det_x > det_e) ', ale jej nie zniosło' else ''`.
 
-**Z którego XGBoost liczymy progi?** Nastrojony XGBoost ma głębokie drzewa, więc uwzględnia interakcje cech.
-Krzywa ALE z takiego modelu miesza wtedy efekt samej cechy z jej interakcjami. W przebiegu kontrolnym progi
-liczone z tego modelu były wyraźnie mniej stabilne między oknami: próg starzenia pojawiał się w 3 z 6 okien,
-a hybryda miała RMSE 2,186‰. Progi trafiają do modelu **addytywnego** (hybrydy), więc wyznaczamy je z najlepszej
-konfiguracji **addytywnej**, czyli z drzewami o głębokości 1, z tego samego random searcha. Taki XGBoost jest
-odpowiednikiem wzmacnianego modelu GAM: każda cecha ma osobną krzywą efektu. Z tego modelu pochodzą też krzywe
-ALE w sekcji „Nieliniowości i progi”. Nastrojony, głębszy XGBoost służy do porównania modeli, ważności cech,
-pomiaru interakcji i scenariuszy XGBoost. Zastrzeżenie: ten podział wybraliśmy **po** zobaczeniu wyników przebiegu
-kontrolnego. Ma on uzasadnienie metodologiczne, ale nie był ustalony z góry.
+**Z którego XGBoost liczymy progi?** Progi trafiają do hybrydy, czyli modelu **addytywnego**: każda cecha
+wchodzi do niego osobnym członem, bez interakcji. Wyznaczamy je więc z najlepszej konfiguracji **addytywnej**
+z tego samego random searcha, czyli z drzewami o głębokości 1. Każde drzewo dzieli wtedy tylko jedną cechę,
+więc taki XGBoost jest wzmacnianym modelem addytywnym (odpowiednikiem GAM): przewidywanie jest sumą osobnych
+funkcji poszczególnych cech, a krzywa ALE odtwarza dokładnie tę funkcję (z dokładnością do stałej). Próg
+odczytany z krzywej ma wtedy to samo znaczenie co w hybrydzie: jest jednakowy dla wszystkich powiatów.
+W nastrojonym, głębszym XGBoost efekt cechy może zależeć od poziomu innych cech (interakcje). Krzywa ALE
+pokazuje wtedy efekt **uśredniony** po powiatach, a próg z takiej krzywej nie musi opisywać żadnej konkretnej
+grupy powiatów. Model wyznaczający progi ma zatem tę samą strukturę co model, który z nich korzysta.
+Z modelu addytywnego pochodzą też krzywe ALE w sekcji „Nieliniowości i progi”. Nastrojony, głębszy XGBoost
+służy do porównania modeli, ważności cech, pomiaru interakcji i scenariuszy XGBoost.
+
+Zastrzeżenie: ten podział wybraliśmy **po** przebiegu kontrolnym, w którym progi z głębszego modelu wydawały
+się mniej stabilne między oknami uczącymi. Po korekcie danych powiatów jednoimiennych (sekcja 2) ta różnica się
+nie potwierdza: próg starzenia z modelu addytywnego również pojawia się tylko w
+`r sum(progi_st$cecha == "udzial_65_plus")` z 6 okien. Wybór opiera się więc na argumencie konstrukcyjnym
+opisanym wyżej, a nie na większej stabilności progów.
 
 ```{r}
 kable(det_dm %>% transmute(Porównanie = paste(model_a, "vs", model_b),
@@ -470,7 +486,7 @@ Wnioski:
 - `r if (dm_ex$p < .05 && dm_ex$srednia_roznica < 0) "**Elastic net jest istotnie dokładniejszy od XGBoost również w modelu determinantów.** Liniowa część zależności jest silna, a pełna elastyczność XGBoost przy ok. 1000 obserwacjach uczących prowadzi do przeuczenia." else paste0("**Elastic net i nastrojony XGBoost w modelu determinantów nie różnią się istotnie** (p = ", f2(dm_ex$p, 2), "). XGBoost dorównuje modelowi liniowemu, ale go nie przewyższa, a jego błąd bardziej waha się między latami. Przy ok. 1000 obserwacjach uczących elastyczność drzew nie daje przewagi.")`
 - Progi z XGBoost dodane do modelu liniowego **`r if (dm_he$srednia_roznica < 0) "obniżają błąd" else "nie obniżają błędu"`**
   (lepiej w `r dm_he$lat_lepszy` z 6 lat, p = `r f2(dm_he$p, 3)`).
-  `r if (dm_he$srednia_roznica < 0 && dm_he$p < .1) "Nieliniowości wykryte przez ML są więc realne, ale żeby je wykorzystać, wystarcza kilka progów. Pełny model drzewiasty nie jest potrzebny." else if (dm_he$srednia_roznica < 0) "Poprawa jest widoczna w większości lat, ale nie jest statystycznie istotna. Progi traktujemy więc przede wszystkim jako sposób na odwzorowanie i opisanie nieliniowości, a nie jako źródło wyraźnie lepszej prognozy." else ""`
+  `r if (dm_he$srednia_roznica < 0 && dm_he$p < .1) "Nieliniowości wykryte przez ML są więc realne, ale żeby je wykorzystać, wystarcza kilka progów. Pełny model drzewiasty nie jest potrzebny." else if (dm_he$srednia_roznica < 0) paste0(if (dm_he$lat_lepszy >= 4) "Poprawa jest widoczna w większości lat, ale nie jest statystycznie istotna." else "Poprawa jest minimalna i niestabilna między latami.", " Progi traktujemy więc przede wszystkim jako sposób na odwzorowanie i opisanie nieliniowości, a nie jako źródło wyraźnie lepszej prognozy.") else ""`
 - Dlatego **scenariusze interwencji liczymy na modelu hybrydowym** (sekcja 8). Ma najniższy błąd
   spośród modeli determinantów, a jednocześnie odwzorowuje efekty progowe.
 
@@ -1018,7 +1034,7 @@ ty_p <- ty %>% filter(klasa == "peryferyjne")
 ## 8. Scenariusze interwencji
 
 Scenariusze symulujemy na **modelu determinantów**, a dokładnie na hybrydzie elastic net z progami z ALE.
-Ma najniższy błąd wśród modeli determinantów (sekcja 4; przewaga nad elastic net i XGBoost nie jest istotna) i uwzględnia efekty progowe. Model prognostyczny
+Ma najniższy błąd wśród modeli determinantów (sekcja 4; przewaga nad czystym elastic net nie jest istotna) i uwzględnia efekty progowe. Model prognostyczny
 opiera się niemal wyłącznie na bezwładności zmiany ludności, więc nie reaguje na zmiany cech strukturalnych. Interwencja to trwała
 zmiana poziomu cechy, a jej efektem jest różnica prognozowanej rocznej zmiany ludności (‰).
 
@@ -1286,7 +1302,7 @@ Symulator pokazuje **zależności predykcyjne** z danych historycznych, a nie sk
 do zakresu obserwowanego w latach 2011–2024, więc duże przesunięcia suwaków „nasycają się”. Suwaki obejmują
 tylko cechy, na które polityka publiczna ma wpływ. Odległość od miasta wojewódzkiego i udział osób 65+ pozostają
 stałe, a skrócenie dojazdu jest ocenione osobno w scenariuszu dostępności powyżej. Przycisk „Pakiet usług i rynku pracy”
-to pakiet łączny z tabeli bez dostępności transportowej. Pod każdym suwakiem widać kierunek tej cechy w modelu i jej istotność z bootstrapu (tabela powyżej). Płace i kanalizacja są nieistotne, więc ich efektu w symulatorze nie należy interpretować. Inwestycje są na granicy istotności (istotne tylko przy progach szacowanych w replikacji). Lekarze mają znak odwrotny niż oczekiwany. Prawdopodobnie lepiej wyposażone są większe ośrodki powiatowe, które same tracą mieszkańców, więc model uczy się korelacji, a nie skutku inwestycji (to nasze przypuszczenie, nie sprawdzaliśmy go osobno). Kafelek „Model scenariuszy, 2025” pokazuje poziom z modelu determinantów (bez historii zmian ludności).
+to pakiet łączny z tabeli bez dostępności transportowej. Pod każdym suwakiem widać kierunek tej cechy w modelu i jej istotność z bootstrapu (tabela powyżej). Płace, inwestycje i kanalizacja są nieistotne, więc ich efektu w symulatorze nie należy interpretować. Lekarze mają znak odwrotny niż oczekiwany. Prawdopodobnie lepiej wyposażone są większe ośrodki powiatowe, które same tracą mieszkańców, więc model uczy się korelacji, a nie skutku inwestycji (to nasze przypuszczenie, nie sprawdzaliśmy go osobno). Kafelek „Model scenariuszy, 2025” pokazuje poziom z modelu determinantów (bez historii zmian ludności).
 Nie jest to główna prognoza z sekcji 6. Symulator służy do porównywania **różnic** między wariantami.
 
 
@@ -1378,9 +1394,9 @@ przy kontroli struktury wieku. Nie oznaczają, że interwencja szkodzi.
    Starzenie różnicuje powiaty wewnątrz regionu, a nie musi samo w sobie przesądzać o depopulacji całego regionu.
 3. **Zależności są progowe:** starzenie najsilniej przyspiesza depopulację do ok. `r f2(n65$prog, 0)`%
    osób 65+, a odległość od miasta wojewódzkiego ma znaczenie tylko do ok. `r f2(nod$prog, 0)` km.
-   Progi wykryte przez addytywny XGBoost są stabilne: progi odległości, lekarzy i kanalizacji pojawiają się
-   w każdym oknie uczącym, a próg starzenia w `r p65$n` z 6. Dodane do modelu liniowego obniżają błąd modelu determinantów w 5 z 6 lat, choć różnica nie jest
-   statystycznie istotna. Nie poprawiają natomiast prognozy, która korzysta z historii zmian ludności. To przykład, jak ML i ekonometria się uzupełniają: ML znajduje kształt zależności,
+   Progi odległości, lekarzy i kanalizacji wykryte przez addytywny XGBoost pojawiają się w każdym oknie
+   uczącym, a próg starzenia w `r p65$n` z 6. Dodane do modelu liniowego dają niższy błąd modelu determinantów
+   w `r dm_he$lat_lepszy` z 6 lat, ale różnica nie jest statystycznie istotna (p = `r f2(dm_he$p, 2)`). Nie poprawiają natomiast prognozy, która korzysta z historii zmian ludności. To przykład, jak ML i ekonometria się uzupełniają: ML znajduje kształt zależności,
    a prosty model z niego korzysta.
    Peryferie z najwyższym ryzykiem tworzą zwarte pasy wzdłuż wschodniej granicy
    (Lubelskie, Podlaskie, Warmińsko-Mazurskie).

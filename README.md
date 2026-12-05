@@ -16,7 +16,7 @@ powiatów peryferyjnych do 2030 r. i co mogłoby ten proces spowolnić?
 
 ## Główne wyniki
 
-- **Prognoza:** powiaty peryferyjne (127 z 380) stracą do 2030 r. średnio ok. **5,3%** mieszkańców.
+- **Prognoza:** powiaty peryferyjne (127 z 380) stracą do 2030 r. średnio ok. **5,4%** mieszkańców.
   Najbardziej zagrożone są powiaty hajnowski, hrubieszowski, siemiatycki, sokólski i krasnostawski, głównie
   wzdłuż wschodniej granicy.
 - **Wybór modelu:** spośród 13 modeli porównanych w walidacji kroczącej 2019–2024 najniższy średni błąd ma

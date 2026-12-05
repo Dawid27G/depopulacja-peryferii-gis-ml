@@ -3603,6 +3603,12 @@ main <- function() {
       message("Zapisano ", length(zmienne), " zmiennych w środowisku globalnym.")
     }, add = TRUE)
   }
+  # Powtarzalność: globalne ziarno R. Funkcje losowe (bootstrap, permutacje,
+  # random search, MLP) ustawiają dodatkowo własne ziarna, a XGBoost i ranger
+  # dostają seed w parametrach, więc wynik nie zależy od kolejności uruchamiania.
+  # Uwaga: na innym procesorze lub innej wersji xgboost wyniki drzew mogą się
+  # minimalnie różnić (inne zaokrąglenia zmiennoprzecinkowe).
+  set.seed(2026)
   panel <- dodaj_zmienne(wczytaj_i_oczysc())
   panel <- wzbogac_panel_ml(panel)
   coords <- wczytaj_wspolrzedne()
