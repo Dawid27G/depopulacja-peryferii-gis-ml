@@ -220,9 +220,10 @@ R² modelu pooled = `r f2(r2$r2[r2$model == "pooled OLS"], 3)`, R² within model
 
 **Interpretacja.** Między powiatami (pooled) najsilniej z depopulacją wiąże się **wysoki udział osób
 65+**, a w drugiej kolejności wysokie bezrobocie i niska gęstość zaludnienia. W wymiarze
-*within* (FE: zmiany w czasie w tym samym powiecie) utrzymuje się efekt starzenia. Pozostałe
-zależności są słabe, bo cechy strukturalne zmieniają się powoli, a większość zróżnicowania pochłaniają
-efekty stałe powiatów.
+*within* (FE: zmiany w czasie w tym samym powiecie) utrzymuje się efekt starzenia; istotne są też udział
+wydatków inwestycyjnych i gęstość zaludnienia, która w FE pełni jednak głównie rolę zmiennej bezwładności
+(sekcja 7). Pozostałe zależności są słabe, bo cechy strukturalne zmieniają się powoli, a większość
+zróżnicowania pochłaniają efekty stałe powiatów.
 
 ## 4. Machine Learning: prognoza i porównanie z FE
 
@@ -320,13 +321,13 @@ xgb_p <- ml$dm_p_holm[ml$model == "XGBoost"]
    a w latach testowych daje RMSE `r f2(ml$rmse_srednie[ml$model == "XGBoost dostrojony (random search)"], 3)`‰ wobec
    `r f2(ml$rmse_srednie[ml$model == "XGBoost"], 3)`‰ dla wersji podstawowej. Problemem nie są więc źle dobrane hiperparametry.
 4. Modele „geograficzne” (GW-XGBoost, Geographical RF) nie dają istotnej poprawy. Zgadza się to
-   ze słabą, ujemną autokorelacją przestrzenną (sekcja 5).
+   ze słabą autokorelacją przestrzenną reszt (sekcja 5).
 5. **Połączenie ML z SDM** (cechy W·X i W·y): `r xs <- ml[ml$model == "XGBoost + cechy SDM (W·X, W·y)", ]; es <- ml[ml$model == "Elastic net + cechy SDM (W·X, W·y)", ]; e0 <- ml[ml$model == "Elastic net", ]; x0 <- ml[ml$model == "XGBoost", ]; sprintf("XGBoost z cechami SDM ma RMSE %s‰ wobec %s‰ bez nich, a elastic net %s‰ wobec %s‰.", f2(xs$rmse_srednie, 3), f2(x0$rmse_srednie, 3), f2(es$rmse_srednie, 3), f2(e0$rmse_srednie, 3))`
-   `r if (es$rmse_srednie > e0$rmse_srednie && xs$dm_p_holm >= .05) "Cechy sąsiedztwa nie poprawiają prognozy." else "Różnice należy ocenić łącznie z testem DM w tabeli."`
+   `r if (es$rmse_srednie > e0$rmse_srednie && xs$dm_p_holm >= .05) "Cechy sąsiedztwa nie poprawiają istotnie prognozy, a w elastic net ją pogarszają." else "Różnice należy ocenić łącznie z testem DM w tabeli."`
    Zależność przestrzenna jest istotna w modelu wyjaśniającym (SDM), ale **nie niesie dodatkowej informacji
    prognostycznej** ponad własną historię powiatu. Sytuacja sąsiadów w roku t−1 jest już w dużej mierze
-   odzwierciedlona we własnych opóźnieniach powiatu. SDM pomaga więc **rozumieć** mechanizm (konkurencja
-   o mieszkańców, rola zamożnego otoczenia), a nie **prognozować** dokładniej.
+   odzwierciedlona we własnych opóźnieniach powiatu. SDM pomaga więc **rozumieć** mechanizm (rola zamożnego
+   otoczenia, przesuwanie się ludności między sąsiadami), a nie **prognozować** dokładniej.
 
 6. **Hybryda z progami ALE nie poprawia prognozy:** `r hp <- wcz("prognoza_dm_hybryda_vs_enet.csv"); sprintf("RMSE %s‰ wobec %s‰ dla czystego elastic net (test DM: różnica %s, p = %s, lepsza w %d z 6 lat).", f2(ml$rmse_srednie[grepl("^Hybryda", ml$model)], 3), f2(ml$rmse_srednie[ml$model == "Elastic net"], 3), f2(hp$srednia_roznica, 3), f2(hp$p, 3), hp$lat_lepsza)`
    W modelu determinantów progi dają niższy błąd w `r det_dm$lat_lepszy[grepl("^Hybryda", det_dm$model_a) & grepl("^Elastic", det_dm$model_b)]` z 6 lat (sekcja niżej), a gdy model zna zmianę ludności z poprzednich lat,
@@ -422,8 +423,7 @@ z ML” nie świadczy o błędzie w analizie, tylko jest jej rzetelnym wnioskiem
 dopiero przy większej i bardziej zróżnicowanej próbie (`r n_wszystkie` powiatów, sekcja 7).
 
 Uwaga: średni RMSE liczony z lat i test DM (liczony na pojedynczych obserwacjach) mogą dawać różną
-kolejność. Przykładem jest XGBoost within, który ma niski średni RMSE, ale jeden bardzo słaby rok.
-Rozstrzygające jest kryterium testu DM.
+kolejność, np. gdy model ma jeden bardzo słaby rok. Rozstrzygające jest kryterium testu DM.
 
 **Model determinantów** (bez opóźnionej zmiennej zależnej, czyli tylko cechy strukturalne):
 
@@ -694,7 +694,7 @@ Modele **dobrze przenoszą się na niewidziane regiony**, co zgadza się ze sła
 Wyraźnie trudniejsza jest prognoza **w czasie**: w schemacie przestrzenno-czasowym błąd rośnie
 o ok. `r f2(100 * (r_pc / r_los - 1), 0)`% względem losowego. Walidacja losowa, która miesza lata, byłaby więc
 zbyt optymistyczna, dlatego główne wyniki raportu opierają się na walidacji kroczącej w czasie.
-We wszystkich schematach modele liniowe (OLS, elastic net) są nie gorsze od XGBoost.
+`r wv_s <- function(m, s) wsp_v$rmse[wsp_v$model == m & wsp_v$schemat == s]; ols_ok <- all(sapply(unique(wsp_v$schemat), function(s) wv_s("OLS (pooled)", s) <= wv_s("XGBoost", s) * 1.01)); pc_lin <- max(wv_s("OLS (pooled)", "przestrzenno-czasowy"), wv_s("Elastic net", "przestrzenno-czasowy")) < wv_s("XGBoost", "przestrzenno-czasowy"); paste0(if (ols_ok) "Model liniowy OLS jest we wszystkich schematach nie gorszy od XGBoost. " else "", if (pc_lin) "W schemacie przestrzenno-czasowym, najbliższym rzeczywistej prognozie, oba modele liniowe (OLS i elastic net) są dokładniejsze od XGBoost." else "")`
 
 ## 5. Wymiar przestrzenny (GIS)
 
@@ -703,7 +703,7 @@ We wszystkich schematach modele liniowe (OLS, elastic net) są nie gorsze od XGB
 (średnia z 8 sąsiadów) daje RMSE
 `r f2(przestrz$rmse_srednie[przestrz$model == "XGBoost przestrzenny"], 3)`‰ wobec
 `r f2(przestrz$rmse_srednie[przestrz$model == "XGBoost bazowy"], 3)`‰ bez nich. Struktura przestrzenna
-jest słaba i jawne efekty sąsiedztwa nie poprawiają prognozy.
+jest słaba, a jawne efekty sąsiedztwa `r if (przestrz$rmse_srednie[przestrz$model == "XGBoost przestrzenny"] < przestrz$rmse_srednie[przestrz$model == "XGBoost bazowy"]) "poprawiają prognozę tylko nieznacznie" else "nie poprawiają prognozy"`.
 
 ### Ekonometria przestrzenna: testy LM, SAR, SEM, SARAR, SDM, SDEM
 
@@ -723,10 +723,19 @@ wsp_par <- function(mod, wzor) sp_w %>% filter(model == mod, grepl(wzor, zmienna
 ```
 
 ```{r, results='asis'}
+fp_lm <- function(p) formatC(p, format = "g", digits = 2, decimal.mark = ",")
 p_rl <- sp_lm$p[sp_lm$test == "rlml"]; p_re <- sp_lm$p[sp_lm$test == "rlme"]
-wyb <- if (p_rl < .05 && p_re >= .05) "SAR" else if (p_re < .05 && p_rl >= .05) "SEM" else "obu (niejednoznaczne)"
-cat(sprintf("Oba klasyczne testy LM odrzucają brak zależności przestrzennej. Odporne wersje wskazują na **model %s** (odporny LM-lag p = %s, odporny LM-error p = %s).\n",
-            wyb, formatC(p_rl, format = "g", digits = 2), formatC(p_re, format = "g", digits = 2)))
+p_kl <- setNames(sp_lm$p[match(c("lml", "lme"), sp_lm$test)], c("LM-lag", "LM-error"))
+kl <- if (all(p_kl < .05)) "Oba klasyczne testy LM odrzucają brak zależności przestrzennej." else if (any(p_kl < .05))
+  sprintf("Klasyczny test %s odrzuca brak zależności przestrzennej (p = %s), a %s nie (p = %s).",
+          names(p_kl)[p_kl < .05], fp_lm(p_kl[p_kl < .05]),
+          names(p_kl)[p_kl >= .05], fp_lm(p_kl[p_kl >= .05])) else
+  "Klasyczne testy LM nie odrzucają braku zależności przestrzennej."
+odp <- if (p_rl < .05 && p_re >= .05) "wskazują na **model SAR**" else if (p_re < .05 && p_rl >= .05)
+  "wskazują na **model SEM**" else if (p_rl < .05 && p_re < .05)
+  "są obie istotne, więc **nie rozstrzygają między SAR a SEM**" else "nie wskazują żadnego z modeli"
+cat(kl, sprintf("Odporne wersje testów %s (odporny LM-lag p = %s, odporny LM-error p = %s).\n",
+                odp, fp_lm(p_rl), fp_lm(p_re)))
 ```
 
 **Wybór modelu.** Testy LM porównują tylko SAR i SEM. Model Durbina (SDM) zawiera oba
@@ -739,11 +748,8 @@ Model SARAR (opóźnienie i błąd przestrzenny jednocześnie) daje przeciwstawn
 (ρ = `r f2(wsp_par("SARAR", "^rho")$beta, 2)`, λ = `r f2(wsp_par("SARAR", "^lambda")$beta, 2)`).
 To typowy objaw słabej identyfikacji przy tej samej macierzy W w obu członach, więc nie interpretujemy go.
 
-Współczynnik opóźnienia przestrzennego jest **ujemny** w SAR (ρ = `r f2(wsp_par("SAR", "^rho")$beta, 3)`)
-i w SDM (ρ = `r f2(wsp_par("SDM", "^rho")$beta, 3)`). Po usunięciu wspólnego trendu krajowego (efekty roku)
-szybszy przyrost ludności w powiecie idzie w parze z wolniejszym u sąsiadów. To ślad migracji między
-sąsiadującymi powiatami: ludność przesuwa się (np. z miast na przedmieścia albo z peryferii do lokalnych
-ośrodków). Moran I reszt FE (test dwustronny) jest ujemny i istotny w `r sum(sp_m$p < .05)` z `r nrow(sp_m)` lat.
+`r rho_sar <- wsp_par("SAR", "^rho"); rho_sdm <- wsp_par("SDM", "^rho"); if (rho_sar$p >= .05 && rho_sdm$p >= .05) paste0("Współczynnik opóźnienia przestrzennego zmiany ludności jest **bliski zera i nieistotny** w SAR (ρ = ", f2(rho_sar$beta, 3), ", p = ", f2(rho_sar$p, 2), ") i w SDM (ρ = ", f2(rho_sdm$beta, 3), ", p = ", f2(rho_sdm$p, 2), "). Po usunięciu wspólnego trendu krajowego (efekty roku) zmiana ludności powiatu nie zależy więc bezpośrednio od zmiany u sąsiadów. Znaczenie mają natomiast **cechy** sąsiednich powiatów (WX, test Walda powyżej).") else paste0("Współczynnik opóźnienia przestrzennego wynosi ", f2(rho_sar$beta, 3), " w SAR i ", f2(rho_sdm$beta, 3), " w SDM.")`
+Moran I reszt FE (test dwustronny) jest istotny w `r sum(sp_m$p < .05)` z `r nrow(sp_m)` lat, `r if (all(sp_m$moran_i[sp_m$p < .05] < 0)) "zawsze z ujemnym znakiem" else "bez stałego znaku"`.
 
 ```{r}
 tab_sp <- sp_w %>%
@@ -869,7 +875,7 @@ pp_en <- pp[1, ]; pp_xg <- pp[2, ]
 ```
 
 **Model prognozy: elastic net.** W teście odporności (sekcja 4) miał najniższy średni błąd i był istotnie
-lepszy od FE. Wybraliśmy go jako najprostszy i najstabilniejszy z najlepszych modeli,
+lepszy od FE. Wybraliśmy go jako najprostszy z najlepszych modeli,
 a nie jako bezwzględnego zwycięzcę (sekcja 4). `r hp6 <- wcz("prognoza_dm_hybryda_vs_enet.csv"); if (hp6$srednia_roznica > 0 && hp6$p < .05) "Był też istotnie lepszy od swojej wersji z progami ALE." else ""` To on generuje mapę przyszłości. Hiperparametry (α, λ) dobierane są na średnim błędzie z 2–3 ostatnich
 lat danych uczących, bez mieszania lat. Prognoza jest rekurencyjna: ścieżki predyktorów wyznacza trend
 z lat 2022–2024, ograniczony do zakresu obserwowanego w danych, a średnia historyczna powiatu jest
@@ -985,7 +991,7 @@ plot_ly(kt, x = ~rok, y = ~mediana_dep, color = ~klasa, colors = c(peryferie = "
          legend = list(orientation = "h", y = -0.15)) %>% PL()
 ```
 
-Peryferie przez cały okres tracą ludność najszybciej: mediana `r med("peryferyjne", 2011)`‰
+`r kt_w <- tidyr::pivot_wider(k_trend %>% select(rok, klasa, mediana_dep), names_from = klasa, values_from = mediana_dep); wyj <- kt_w$rok[!(kt_w$peryferyjne <= pmin(kt_w$polperyferyjne, kt_w$rdzeniowe))]; if (length(wyj) == 0) "Peryferie przez cały okres tracą ludność najszybciej:" else paste0("Peryferie niemal przez cały okres (poza ", paste(wyj, collapse = ", "), " r.) tracą ludność najszybciej:")` mediana `r med("peryferyjne", 2011)`‰
 w 2011 r. wobec `r med("peryferyjne", 2024)`‰ w 2024 r. Rdzeń nie jest jednolity. Należy do niego
 `r sum(klasy$klasa == "rdzeniowe")` powiatów, w tym duże miasta na prawach powiatu, które tracą mieszkańców
 na rzecz rosnących przedmieść (suburbanizacja). Dlatego od 2020 r. mediana rdzenia jest
@@ -1033,8 +1039,8 @@ kable(k_fe %>% mutate(klasa = NK[klasa], zmienna = et(zmienna),
       caption = "Panel FE (powiat + rok) osobno dla klas; beta standaryzowane na wspólnej próbie")
 ```
 
-Starzenie się ludności ma istotny ujemny związek z tempem zmian ludności w peryferiach i w rdzeniu.
-W półperyferiach silniej zaznaczają się czynniki infrastrukturalne i dochodowe. Gęstość zaludnienia (t−1)
+`r s65 <- k_fe %>% filter(zmienna == "udzial_65_plus", p < .05, beta < 0); if (nrow(s65) == 3) "Starzenie się ludności ma istotny ujemny związek z tempem zmian ludności we wszystkich trzech klasach." else paste0("Starzenie się ludności ma istotny ujemny związek z tempem zmian ludności w klasach: ", paste(NK[s65$klasa], collapse = ", "), ".")`
+`r pp_ist <- k_fe %>% filter(klasa == "polperyferyjne", p < .05, zmienna != "udzial_65_plus", zmienna != "gestosc_zaludnienia"); if (nrow(pp_ist) > 0) paste0("W półperyferiach istotne są dodatkowo: ", paste(et(pp_ist$zmienna), collapse = ", "), ".") else ""` Gęstość zaludnienia (t−1)
 w modelu FE pełni głównie rolę zmiennej bezwładności (poziom ludności), dlatego nie należy jej
 interpretować jako dźwigni polityki.
 
@@ -1440,7 +1446,8 @@ przy kontroli struktury wieku. Nie oznaczają, że interwencja szkodzi.
 
 1. **Depopulacja peryferii jest trwała i przyspiesza.** Mediana zmiany ludności spadła z ok. −`r f2(-k_trend$mediana_dep[k_trend$klasa == "peryferyjne" & k_trend$rok == 2011], 1)`‰ (2011)
    do ok. −`r f2(-k_trend$mediana_dep[k_trend$klasa == "peryferyjne" & k_trend$rok == 2024], 1)`‰ (2024), a prognoza wskazuje dalszy ubytek do 2030 r.
-2. **Starzenie się ludności jest najsilniejszym czynnikiem lokalnym** w FE, XGBoost i GW-XGBoost:
+2. **Starzenie się ludności jest najsilniejszym czynnikiem lokalnym** w pooled OLS, XGBoost i GW-XGBoost
+   i pozostaje istotne w FE:
    starszy powiat traci ludność szybciej niż jego sąsiedzi. Model Durbina (SDM) pokazuje jednak,
    że w ujęciu regionalnym (efekt bezpośredni + pośredni) efekt starzenia jest nieistotny.
    Starzenie różnicuje powiaty wewnątrz regionu, a nie musi samo w sobie przesądzać o depopulacji całego regionu.
@@ -1450,17 +1457,18 @@ przy kontroli struktury wieku. Nie oznaczają, że interwencja szkodzi.
    uczącym, a próg starzenia w `r p65$n` z 6. Dodane do modelu liniowego dają niższy błąd modelu determinantów
    w `r dm_he$lat_lepszy` z 6 lat, ale różnica nie jest statystycznie istotna (p = `r f2(dm_he$p, 2)`). Nie poprawiają natomiast prognozy, która korzysta z historii zmian ludności. To przykład, jak ML i ekonometria się uzupełniają: ML znajduje kształt zależności,
    a prosty model z niego korzysta.
-   Peryferie z najwyższym ryzykiem tworzą zwarte pasy wzdłuż wschodniej granicy
-   (Lubelskie, Podlaskie, Warmińsko-Mazurskie).
+   Peryferie z najwyższym ryzykiem skupiają się na wschodzie kraju: w pierwszej dwudziestce rankingu
+   najwięcej jest powiatów z województw lubelskiego, warmińsko-mazurskiego, podlaskiego i świętokrzyskiego.
 4. **ML a ekonometria:** na samych peryferiach (`r n_pow` powiatów) żaden model drzewiasty, geograficzny
    (w tym XGBoost z cechami SDM) ani sieć neuronowa nie jest istotnie lepszy od FE (test Diebolda-Mariano
    z korektą Holma, `r n_modeli` modeli). Istotnie lepsza jest tylko regresja regularyzowana (`r naj_ml`), która
    dlatego generuje mapę przyszłości`r if (t_ho$srednia_roznica > 0 && t_ho$p < .05) ", choć na odłożonych latach 2023–2024 była istotnie gorsza od FE (sekcja 4)" else ""`. Prognoza XGBoost daje niemal ten sam ranking powiatów
    (korelacja `r f2(pp_en$korelacja_spearmana_rankingow, 2)`). Na pełnym panelu `r n_wszystkie` powiatów modele ML
    wyraźniej przewyższają FE: złożoność ML opłaca się dopiero przy większej próbie.
-5. **Liczy się sąsiedztwo:** testy LM odrzucają brak zależności przestrzennej, a test Walda wskazuje
-   model Durbina (SDM). Ujemne opóźnienie przestrzenne oznacza, że sąsiednie powiaty „konkurują”
-   o mieszkańców. Jednocześnie **dochody i płace w sąsiednich powiatach** wiążą się z wolniejszą
+5. **Liczy się sąsiedztwo:** odporne testy LM odrzucają brak zależności przestrzennej, a test Walda wskazuje
+   model Durbina (SDM). Zmiana ludności powiatu nie zależy bezpośrednio od zmiany u sąsiadów (opóźnienie
+   przestrzenne jest nieistotne), ale liczą się **cechy sąsiadów**. Starzenie ma wyraźny efekt pośredni:
+   starszy powiat traci ludność szybciej niż jego młodsi sąsiedzi. **Dochody i płace w sąsiednich powiatach** wiążą się z wolniejszą
    depopulacją: powiat w zamożnym otoczeniu traci mniej mieszkańców niż powiat o tych samych cechach
    w otoczeniu biednym.
 6. **Typy jednostek różnią się trajektoriami:** peryferie tracą ludność najszybciej. Rdzeń jest
@@ -1474,8 +1482,9 @@ przy kontroli struktury wieku. Nie oznaczają, że interwencja szkodzi.
      powiat w zasięg ok. `r f2(nod$prog, 0)` km od dużego ośrodka. Poprawa dostępności powiatów
      daleko poza tym zasięgiem daje w modelu mniejszy efekt. `r bd <- b("dostępność: odległość −20%"); if (max(bd$p_bootstrap, bd$p2) >= .05) "Efekt dostępności jest jednak na granicy istotności (sekcja 8), więc tę rekomendację traktujemy jako kierunkową." else ""`
    - **Interwencje planować na poziomie subregionów, a nie pojedynczych powiatów.** Efekty dochodów
-     i płac są w dużej części regionalne, a sąsiednie powiaty wymieniają się mieszkańcami. Wsparcie
-     jednego powiatu może częściowo „przeciągać” ludność od sąsiadów, zamiast zatrzymywać ją w regionie.
+     i płac są w dużej części regionalne, a efekt starzenia ma składnik pośredni, zgodny z przesuwaniem się
+     ludności między sąsiednimi powiatami. Wsparcie jednego powiatu może więc częściowo „przeciągać” ludność
+     od sąsiadów, zamiast zatrzymywać ją w regionie.
    - Wzmacniać lokalne ośrodki rynku pracy i dostępność dojazdów do nich. Zamożne otoczenie
      w zasięgu dojazdu ogranicza depopulację.
    - Pojedyncze dźwignie (lekarze, inwestycje, kanalizacja) w symulacjach dają małe efekty. Polityka
