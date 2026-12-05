@@ -1894,9 +1894,13 @@ enet_przewidz <- function(fit, dane) {
   as.numeric(predict(fit$model, as.matrix(dane[, fit$cechy]), s = fit$s))
 }
 
-# średnia zmiana ludności powiatu z lat WCZEŚNIEJSZYCH (bez wycieku)
+# Średnia zmiana ludności powiatu z lat WCZEŚNIEJSZYCH (bez wycieku), liczona
+# od ROK_OD_SR_DEP: w latach 2011-2013 brak salda migracji, więc reguła
+# bilansowa nie wykrywa tam artefaktów zmian granic i dep jest mniej pewne.
+ROK_OD_SR_DEP <- 2014
 dodaj_sr_dep_hist <- function(d, panel) {
-  hist <- panel %>% arrange(kod_powiatu, rok) %>% group_by(kod_powiatu) %>%
+  hist <- panel %>% filter(rok >= ROK_OD_SR_DEP) %>%
+    arrange(kod_powiatu, rok) %>% group_by(kod_powiatu) %>%
     mutate(sr_dep_hist = dplyr::lag(cummean(dep))) %>% ungroup() %>%
     select(kod_powiatu, rok, sr_dep_hist)
   d %>% select(-any_of("sr_dep_hist")) %>%
@@ -1946,7 +1950,7 @@ prognoza_do_2030 <- function(panel, coords = NULL, rok_koncowy = 2030,
   stan_t1 <- stan_t %>% select(kod_powiatu) %>%
     left_join(panel %>% filter(rok == rok_ostatni - 1) %>%
                 select(kod_powiatu, dep, all_of(preds)), by = "kod_powiatu")
-  hist_dep <- panel %>% filter(is.finite(dep)) %>% group_by(kod_powiatu) %>%
+  hist_dep <- panel %>% filter(rok >= ROK_OD_SR_DEP, is.finite(dep)) %>% group_by(kod_powiatu) %>%
     summarise(suma = sum(dep), n = n(), .groups = "drop")
   hist_dep <- stan_t %>% select(kod_powiatu) %>% left_join(hist_dep, by = "kod_powiatu")
 
@@ -2914,12 +2918,7 @@ ocena_wyboru_modelu <- function(pred) {
 porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
                                  sdm = NULL) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
-  # średnia zmiany ludności powiatu z lat WCZEŚNIEJSZYCH (bez wycieku)
-  hist <- panel %>% arrange(kod_powiatu, rok) %>% group_by(kod_powiatu) %>%
-    mutate(sr_dep_hist = dplyr::lag(cummean(dep))) %>% ungroup() %>%
-    select(kod_powiatu, rok, sr_dep_hist)
-  d <- P$d %>% left_join(hist, by = c("kod_powiatu", "rok")) %>%
-    filter(is.finite(sr_dep_hist))
+  d <- dodaj_sr_dep_hist(P$d, panel)
   cechy <- P$cechy
   cechy_sr <- c(cechy, "sr_dep_hist")
   # cechy SDM (W·X, W·y z t-1, sąsiedztwo graniczne) - połączenie XGBoost i SDM
