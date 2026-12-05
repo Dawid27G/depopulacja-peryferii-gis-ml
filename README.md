@@ -55,14 +55,7 @@ wykrywane są z bilansu ludności (zmiana ludności ≠ przyrost naturalny + sal
 
 | Plik / folder | Zawartość |
 |---|---|
-| `analiza.R` | plik główny: wczytuje etapy z folderu `R/` i uruchamia je po kolei |
-| `R/00_ustawienia.R` | pakiety, ścieżki, stałe metody i wspólne narzędzia (zapis, walidacja krocząca, test DM) |
-| `R/01_dane.R` | wczytanie i czyszczenie danych, korekta powiatów jednoimiennych, artefakty granic, klasyfikacja |
-| `R/02_ekonometria.R` | pooled OLS, panel FE, ekonometria przestrzenna (SAR, SEM, SDM) |
-| `R/03_ml.R` | XGBoost, porównanie 13 modeli, ważność cech, progi ALE, interakcje, GW-XGBoost |
-| `R/04_prognoza.R` | elastic net, prognoza do 2030 z przedziałami, ranking ryzyka, porównanie klas, typologia |
-| `R/05_scenariusze.R` | scenariusze interwencji i ich istotność (bootstrap) |
-| `R/06_mapy.R` | rysunki i mapy PNG |
+| `analiza_peryferyjnosc.R` | cała analiza w jednym pliku, podzielona na części: ustawienia, dane, ekonometria, ML, prognoza, scenariusze, mapy (spis części w RStudio: Ctrl+Shift+O) |
 | `testy/` | kontrola, czy zmiany w kodzie nie zmieniają wyników szybkiej części analizy |
 | `RAPORT_ANALIZA_PERYFERYJNOSC.Rmd` | źródło raportu (R Markdown) |
 | `RAPORT_ANALIZA_PERYFERYJNOSC.html` | wygenerowany interaktywny raport |
@@ -78,18 +71,18 @@ Wymagany R ≥ 4.4. Brakujące pakiety (lista w `PAKIETY_R.txt`) instalują się
 uruchomieniu. W folderze repozytorium:
 
 ```
-Rscript analiza.R
+Rscript analiza_peryferyjnosc.R
 Rscript -e "rmarkdown::render('RAPORT_ANALIZA_PERYFERYJNOSC.Rmd')"
 ```
 
-W RStudio wystarczy otworzyć `analiza.R` i kliknąć **Source** (albo Command+A, Command+Enter). Po zakończeniu
+W RStudio wystarczy otworzyć `analiza_peryferyjnosc.R` i kliknąć **Source** (albo Command+A, Command+Enter). Po zakończeniu
 wszystkie wyniki pośrednie są dostępne w panelu Environment.
 
 Pełny przebieg trwa od ok. 20 minut (Rscript) do ok. 50 minut (RStudio), zależnie od komputera: najdłużej
 liczą się random search XGBoost, bootstrap scenariuszy i GW-XGBoost. Sam raport renderuje się z gotowych
 plików w `outputs/` w ok. minutę.
 
-**Nauka i praca nad fragmentem.** Ustaw `URUCHOM_ANALIZE <- FALSE` na górze `analiza.R`: uruchomienie pliku
+**Nauka i praca nad fragmentem.** Ustaw `URUCHOM_ANALIZE <- FALSE` na górze `analiza_peryferyjnosc.R`: uruchomienie pliku
 wczyta wtedy tylko funkcje. Etapy można potem wywoływać po kolei, np. `dane <- etap_dane()`.
 
 **Kontrola zmian w kodzie.** `Rscript testy/porownaj_z_wzorcem.R` (ok. 1 min) sprawdza, czy wczytanie danych,
