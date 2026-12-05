@@ -1548,9 +1548,9 @@ ale na odłożonych latach 2023–2024 elastic net `r if (t_ho$srednia_roznica >
 Kod i dane: <https://github.com/Dawid27G/depopulacja-peryferii-gis-ml>. W folderze repozytorium:
 
 ```
-Rscript analiza_peryferyjnosc.R
+Rscript analiza.R
 Rscript -e "rmarkdown::render('RAPORT_ANALIZA_PERYFERYJNOSC.Rmd')"
 ```
 
-Pełny przebieg skryptu trwa ok. 50 minut (random search XGBoost, bootstrap, GW-XGBoost). Wersje pakietów R
+Kod analizy jest podzielony na etapy w folderze `R/`. Pełny przebieg trwa od ok. 20 do ok. 50 minut, zależnie od komputera (random search XGBoost, bootstrap, GW-XGBoost). Wersje pakietów R
 są w pliku `PAKIETY_R.txt`.

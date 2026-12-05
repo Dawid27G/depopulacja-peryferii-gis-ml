@@ -55,25 +55,45 @@ wykrywane są z bilansu ludności (zmiana ludności ≠ przyrost naturalny + sal
 
 | Plik / folder | Zawartość |
 |---|---|
-| `analiza_peryferyjnosc.R` | cała analiza: czyszczenie danych, klasyfikacja, modele, prognoza, scenariusze, mapy |
+| `analiza.R` | plik główny: wczytuje etapy z folderu `R/` i uruchamia je po kolei |
+| `R/00_ustawienia.R` | pakiety, ścieżki, stałe metody i wspólne narzędzia (zapis, walidacja krocząca, test DM) |
+| `R/01_dane.R` | wczytanie i czyszczenie danych, korekta powiatów jednoimiennych, artefakty granic, klasyfikacja |
+| `R/02_ekonometria.R` | pooled OLS, panel FE, ekonometria przestrzenna (SAR, SEM, SDM) |
+| `R/03_ml.R` | XGBoost, porównanie 13 modeli, ważność cech, progi ALE, interakcje, GW-XGBoost |
+| `R/04_prognoza.R` | elastic net, prognoza do 2030 z przedziałami, ranking ryzyka, porównanie klas, typologia |
+| `R/05_scenariusze.R` | scenariusze interwencji i ich istotność (bootstrap) |
+| `R/06_mapy.R` | rysunki i mapy PNG |
+| `testy/` | kontrola, czy zmiany w kodzie nie zmieniają wyników szybkiej części analizy |
 | `RAPORT_ANALIZA_PERYFERYJNOSC.Rmd` | źródło raportu (R Markdown) |
 | `RAPORT_ANALIZA_PERYFERYJNOSC.html` | wygenerowany interaktywny raport |
 | `outputs/` | tabele (CSV) i rysunki (PNG) generowane przez skrypt, z których korzysta raport |
 | `dataset.xlsx`, `dataset_demografia_depopulacja.xlsx`, `dml_panel_ml.csv` | dane panelowe powiatów |
+| `korekta_powiaty_jednoimienne_bdl.csv` | poprawne dane 20 powiatów jednoimiennych z BDL GUS |
 | `powiaty.geojson`, `centroidy_powiatow.csv`, `powiaty_mapowanie_kodow.csv` | granice i centroidy powiatów |
 | `PAKIETY_R.txt` | lista pakietów R z wersjami |
 
 ## Jak uruchomić
 
-Wymagany R ≥ 4.4 i pakiety z pliku `PAKIETY_R.txt`. W folderze repozytorium:
+Wymagany R ≥ 4.4. Brakujące pakiety (lista w `PAKIETY_R.txt`) instalują się automatycznie przy pierwszym
+uruchomieniu. W folderze repozytorium:
 
 ```
-Rscript analiza_peryferyjnosc.R
+Rscript analiza.R
 Rscript -e "rmarkdown::render('RAPORT_ANALIZA_PERYFERYJNOSC.Rmd')"
 ```
 
-Pełny przebieg skryptu trwa ok. 50 minut (random search XGBoost, bootstrap, GW-XGBoost). Sam raport
-renderuje się z gotowych plików w `outputs/` w ok. minutę.
+W RStudio wystarczy otworzyć `analiza.R` i kliknąć **Source** (albo Command+A, Command+Enter). Po zakończeniu
+wszystkie wyniki pośrednie są dostępne w panelu Environment.
+
+Pełny przebieg trwa od ok. 20 minut (Rscript) do ok. 50 minut (RStudio), zależnie od komputera: najdłużej
+liczą się random search XGBoost, bootstrap scenariuszy i GW-XGBoost. Sam raport renderuje się z gotowych
+plików w `outputs/` w ok. minutę.
+
+**Nauka i praca nad fragmentem.** Ustaw `URUCHOM_ANALIZE <- FALSE` na górze `analiza.R`: uruchomienie pliku
+wczyta wtedy tylko funkcje. Etapy można potem wywoływać po kolei, np. `dane <- etap_dane()`.
+
+**Kontrola zmian w kodzie.** `Rscript testy/porownaj_z_wzorcem.R` (ok. 1 min) sprawdza, czy wczytanie danych,
+klasyfikacja i modele FE dają wyniki identyczne z zapisanym wzorcem (`testy/wyniki_wzorcowe.rds`).
 
 ## Dane
 
