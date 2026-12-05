@@ -1928,14 +1928,42 @@ dodaj_sr_dep_hist <- function(d, panel) {
     filter(is.finite(sr_dep_hist))
 }
 
+# Wariant kontrolny prognozy: predyktory zamrożone na poziomie ostatniego roku
+# zamiast trendu z 3 lat. Zapisuje porównanie obu wariantów (średnia zmiana,
+# zakres, zgodność rankingów), żeby pokazać, ile prognozy wynika z założenia
+# o dalszym trendzie cech.
+porownaj_sciezki_predyktorow <- function(panel, coords, prognoza_trend, q90) {
+  prognoza_stale <- prognoza_do_2030(panel, coords, q90 = q90, model_typ = "enet",
+                                     sciezka_predyktorow = "stale")$prognoza
+  rk <- list(trend = ranking_ryzyka_depopulacji(prognoza_trend),
+             stale = ranking_ryzyka_depopulacji(prognoza_stale))
+  zg <- inner_join(rk$trend %>% select(kod_powiatu, r_trend = ranking_ryzyka),
+                   rk$stale %>% select(kod_powiatu, r_stale = ranking_ryzyka), by = "kod_powiatu")
+  wynik <- bind_rows(lapply(names(rk), function(w) data.frame(
+    wariant = c(trend = "trend z lat 2022-2024 (główny)", stale = "stałe predyktory (poziom 2024)")[[w]],
+    srednia_zmiana_2025_2030_pct = mean(rk[[w]]$skumulowana_zmiana_2025_2030_pct),
+    min_zmiana_pct = min(rk[[w]]$skumulowana_zmiana_2025_2030_pct),
+    max_zmiana_pct = max(rk[[w]]$skumulowana_zmiana_2025_2030_pct)))) %>%
+    mutate(korelacja_spearmana_rankingow = cor(zg$r_trend, zg$r_stale, method = "spearman"),
+           wspolne_w_top20 = sum(zg$r_trend <= 20 & zg$r_stale <= 20))
+  write.csv(wynik, file.path(OUT, "prognoza_warianty_predyktorow.csv"),
+            row.names = FALSE, fileEncoding = "UTF-8")
+  write.csv(prognoza_stale, file.path(OUT, "prognoza_stale_predyktory.csv"),
+            row.names = FALSE, fileEncoding = "UTF-8")
+  wynik
+}
+
 # Prognoza rekurencyjna 2025-2030 dla modelu "enet" (główna) lub "xgb"
-# (porównawcza). Ścieżki predyktorów: trend z ostatnich 3 lat w granicach
-# zakresu obserwowanego. Średnia historyczna powiatu jest aktualizowana
+# (porównawcza). Ścieżki predyktorów (sciezka_predyktorow): "trend" = trend
+# z ostatnich 3 lat w granicach zakresu obserwowanego, "stale" = poziom
+# z ostatniego roku danych przez cały horyzont (wariant kontrolny). Średnia historyczna powiatu jest aktualizowana
 # o kolejne prognozy. Przedział 90%: q90 |błędu| z walidacji kroczącej
 # danego modelu, poszerzany o sqrt(horyzontu).
 prognoza_do_2030 <- function(panel, coords = NULL, rok_koncowy = 2030,
-                             q90 = NA_real_, model_typ = c("enet", "xgb")) {
+                             q90 = NA_real_, model_typ = c("enet", "xgb"),
+                             sciezka_predyktorow = c("trend", "stale")) {
   model_typ <- match.arg(model_typ)
+  sciezka_predyktorow <- match.arg(sciezka_predyktorow)
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- dodaj_sr_dep_hist(P$d, panel)
   cechy <- if (model_typ == "enet") c(P$cechy, "sr_dep_hist") else P$cechy
@@ -2009,8 +2037,10 @@ prognoza_do_2030 <- function(panel, coords = NULL, rok_koncowy = 2030,
     stan_t$dep <- pred
     hist_dep$suma <- hist_dep$suma + pred
     hist_dep$n <- hist_dep$n + 1
-    for (nm in preds) stan_t[[nm]] <- stan_t[[nm]] + trendy[[paste0(nm, "_trend")]]
-    stan_t <- przytnij(stan_t)
+    if (sciezka_predyktorow == "trend") {
+      for (nm in preds) stan_t[[nm]] <- stan_t[[nm]] + trendy[[paste0(nm, "_trend")]]
+      stan_t <- przytnij(stan_t)
+    }
   }
   list(prognoza = bind_rows(wyniki), model = fit, model_typ = model_typ)
 }
@@ -3928,6 +3958,7 @@ main <- function() {
     row.names = FALSE, fileEncoding = "UTF-8"
   )
   wykres_top_ryzyka(ranking_ryzyka)
+  porownaj_sciezki_predyktorow(panel, coords, prognoza, q90_prognozy)
 
   # ---- Scenariusze interwencji ----
   # Model główny scenariuszy: hybryda elastic net + progi z ALE (najdokładniejszy
