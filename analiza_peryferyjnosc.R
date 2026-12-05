@@ -1928,6 +1928,35 @@ dodaj_sr_dep_hist <- function(d, panel) {
     filter(is.finite(sr_dep_hist))
 }
 
+# Kalibracja przedziałów prognozy głównej według horyzontu: prognozę elastic net
+# uruchamiamy "wstecz" z każdego roku startu (dane tylko do tego roku) i
+# porównujemy z rzeczywistą zmianą ludności po 1..horyzont_max latach. Kwantyl
+# |błędu| dla danego horyzontu wyznacza szerokość przedziału. To ta sama
+# rekurencyjna procedura co prognoza do 2030 r., więc błąd rośnie z horyzontem
+# tak, jak w prawdziwej prognozie. Szerokość wymuszamy jako niemalejącą
+# z horyzontem (cummax), bo dłuższe horyzonty opierają się na mniejszej
+# liczbie lat startu i ich kwantyl jest mniej pewny.
+LATA_STARTU_KALIBRACJI <- 2017:2023
+kalibracja_horyzontow_prognozy <- function(panel, coords, lata_startu = LATA_STARTU_KALIBRACJI,
+                                           horyzont_max = 6, poziom = 0.90) {
+  rok_ostatni <- max(panel$rok)
+  bledy <- bind_rows(lapply(lata_startu, function(T) {
+    koniec <- min(T + horyzont_max, rok_ostatni)
+    if (koniec <= T) return(NULL)
+    prognoza_do_2030(panel %>% filter(rok <= T), coords, rok_koncowy = koniec,
+                     model_typ = "enet")$prognoza %>%
+      select(kod_powiatu, rok, pred = prognoza_zmiany_ludnosci_1000) %>%
+      inner_join(panel %>% select(kod_powiatu, rok, dep), by = c("kod_powiatu", "rok")) %>%
+      mutate(rok_startu = T, horyzont = rok - T, blad = dep - pred)
+  }))
+  kwantyle <- bledy %>% group_by(horyzont) %>%
+    summarise(q_empiryczny = unname(quantile(abs(blad), poziom, type = 8, na.rm = TRUE)),
+              bias = mean(blad, na.rm = TRUE), n = n(),
+              lata_startu = n_distinct(rok_startu), .groups = "drop") %>%
+    arrange(horyzont) %>% mutate(q90 = cummax(q_empiryczny))
+  list(kwantyle = kwantyle, bledy = bledy)
+}
+
 # Wariant kontrolny prognozy: predyktory zamrożone na poziomie ostatniego roku
 # zamiast trendu z 3 lat. Zapisuje porównanie obu wariantów (średnia zmiana,
 # zakres, zgodność rankingów), żeby pokazać, ile prognozy wynika z założenia
@@ -1957,8 +1986,9 @@ porownaj_sciezki_predyktorow <- function(panel, coords, prognoza_trend, q90) {
 # (porównawcza). Ścieżki predyktorów (sciezka_predyktorow): "trend" = trend
 # z ostatnich 3 lat w granicach zakresu obserwowanego, "stale" = poziom
 # z ostatniego roku danych przez cały horyzont (wariant kontrolny). Średnia historyczna powiatu jest aktualizowana
-# o kolejne prognozy. Przedział 90%: q90 |błędu| z walidacji kroczącej
-# danego modelu, poszerzany o sqrt(horyzontu).
+# o kolejne prognozy. Przedział 90%: q90 może być wektorem kwantyli |błędu|
+# dla horyzontów 1, 2, ... (kalibracja_horyzontow_prognozy, prognoza główna)
+# albo jedną liczbą poszerzaną o sqrt(horyzontu) (prognozy porównawcze).
 prognoza_do_2030 <- function(panel, coords = NULL, rok_koncowy = 2030,
                              q90 = NA_real_, model_typ = c("enet", "xgb"),
                              sciezka_predyktorow = c("trend", "stale")) {
@@ -2028,11 +2058,12 @@ prognoza_do_2030 <- function(panel, coords = NULL, rok_koncowy = 2030,
     }
     pred <- przewidz(X)
     h <- rok - rok_ostatni
+    szer <- if (length(q90) > 1) q90[min(h, length(q90))] else q90 * sqrt(h)
     wyniki[[length(wyniki) + 1L]] <- data.frame(
       kod_powiatu = stan_t$kod_powiatu, rok = rok, klasa = stan_t$klasa,
       prognoza_zmiany_ludnosci_1000 = pred,
-      prognoza_dolna_90 = pred - q90 * sqrt(h),
-      prognoza_gorna_90 = pred + q90 * sqrt(h))
+      prognoza_dolna_90 = pred - szer,
+      prognoza_gorna_90 = pred + szer)
     stan_t1 <- stan_t
     stan_t$dep <- pred
     hist_dep$suma <- hist_dep$suma + pred
@@ -3919,8 +3950,14 @@ main <- function() {
   q90_prognozy <- unname(quantile(
     abs(pred_ml$dep - pred_ml$pred)[pred_ml$model == "Elastic net"], 0.9, type = 8))
   q90_xgb <- kalibracja$kalibratory$q90[kalibracja$kalibratory$grupa == "wszystkie"]
+  # przedziały prognozy głównej: kwantyle błędu według horyzontu
+  kal_prog <- kalibracja_horyzontow_prognozy(panel, coords)
+  write.csv(kal_prog$kwantyle, file.path(OUT, "kalibracja_horyzontow_prognozy.csv"),
+            row.names = FALSE, fileEncoding = "UTF-8")
+  write.csv(kal_prog$bledy, file.path(OUT, "bledy_horyzontow_prognozy.csv"),
+            row.names = FALSE, fileEncoding = "UTF-8")
   wynik_prognozy <- prognoza_do_2030(panel, coords, rok_koncowy = 2030,
-                                     q90 = q90_prognozy, model_typ = "enet")
+                                     q90 = kal_prog$kwantyle$q90, model_typ = "enet")
   prognoza <- wynik_prognozy$prognoza
   write.csv(prognoza, file.path(OUT, "prognoza_do_2030.csv"),
             row.names = FALSE, fileEncoding = "UTF-8")

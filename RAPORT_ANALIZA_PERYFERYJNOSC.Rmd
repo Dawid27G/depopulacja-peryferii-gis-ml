@@ -861,8 +861,25 @@ lepszy od FE. Wybraliśmy go jako najprostszy i najstabilniejszy z najlepszych m
 a nie jako bezwzględnego zwycięzcę (sekcja 4). `r hp6 <- wcz("prognoza_dm_hybryda_vs_enet.csv"); if (hp6$srednia_roznica > 0 && hp6$p < .05) "Był też istotnie lepszy od swojej wersji z progami ALE." else ""` To on generuje mapę przyszłości. Hiperparametry (α, λ) dobierane są na średnim błędzie z 2–3 ostatnich
 lat danych uczących, bez mieszania lat. Prognoza jest rekurencyjna: ścieżki predyktorów wyznacza trend
 z lat 2022–2024, ograniczony do zakresu obserwowanego w danych, a średnia historyczna powiatu jest
-aktualizowana o kolejne prognozy. Przedział 90% to ±`r f2(pp_en$q90)`‰ × √horyzont, gdzie q90
-pochodzi z błędów elastic net w walidacji kroczącej 2019–2024.
+aktualizowana o kolejne prognozy.
+
+**Przedziały 90%.** Szerokość przedziału zależy od horyzontu prognozy. Wyznaczamy ją, uruchamiając tę samą
+rekurencyjną prognozę „wstecz” z lat startu 2017–2023 (model zna dane tylko do roku startu)
+i porównując ją z rzeczywistą zmianą ludności po 1–6 latach. Przedział to prognoza ± 90. percentyl |błędu|
+dla danego horyzontu. Szerokość nie maleje z horyzontem, bo najdłuższe horyzonty opierają się na niewielu
+latach startu.
+
+```{r}
+kh <- wcz("kalibracja_horyzontow_prognozy.csv")
+kable(kh %>% transmute(`Horyzont [lata]` = horyzont, `Lata startu` = lata_startu, Obserwacje = n,
+                       `Średni błąd [‰]` = f2(bias, 2), `Szerokość ± [‰]` = f2(q90, 2)),
+      caption = "Kalibracja przedziałów prognozy elastic net według horyzontu (błąd = rzeczywistość − prognoza)")
+kh_dl <- kh[kh$horyzont == max(kh$horyzont), ]
+```
+
+Przy najdłuższym horyzoncie (`r kh_dl$horyzont` lat, tylko `r kh_dl$lata_startu` lata startu) rzeczywista zmiana ludności
+była średnio o `r f2(-kh_dl$bias, 1)`‰ rocznie `r if (kh_dl$bias < 0) "niższa" else "wyższa"` od prognozy.
+`r if (kh_dl$bias < 0) "Prognozy z lat 2017–2018 nie przewidziały przyspieszenia depopulacji, więc długoterminowa prognoza może być zbyt optymistyczna. Przedział jest symetryczny i tego przesunięcia nie uwzględnia." else ""`
 
 ```{r}
 kable(prognoza %>% group_by(Rok = rok) %>%
@@ -1455,8 +1472,8 @@ Uzupełnienie tych danych (czas dojazdu z OSRM lub GTFS, UKE, BDL dla usług edu
 - Odległość liczona jest po prostej między centroidami, a nie jako czas dojazdu siecią drogową.
 - Brak danych o lekarzach za 2012 r., więc regresja zaczyna się od 2014 r. (analiza wrażliwości
   z interpolacją: `outputs/analiza_wrazliwosci_lekarze.csv`).
-- Prognoza jest rekurencyjna i zakłada kontynuację trendów 2022–2024. Krótkoterminowe przedziały
-  są niedokalibrowane.
+- Prognoza jest rekurencyjna i zakłada kontynuację trendów 2022–2024. Przedziały dla horyzontów 5–6 lat
+  opierają się na 2–3 latach startu, więc ich szerokość jest mało pewna.
 - Elastic net jest modelem liniowym. Nieliniowe progi (sekcja 4, ALE) uwzględnia model determinantów
   XGBoost, ale nie główna prognoza. Prognoza XGBoost, która je uwzględnia, daje bardzo zbliżony ranking,
   lecz nie ekstrapoluje poza zakres danych (najniższa prognoza roczna `r f2(pp_xg$najnizsza_prognoza_roczna, 1)`‰).
