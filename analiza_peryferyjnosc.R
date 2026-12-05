@@ -1,45 +1,16 @@
-# =============================================================================
-#  Mapa przyszłości regionów: depopulacja powiatów peryferyjnych (GIS + ML)
-#  Cała analiza w jednym pliku. Spis części: Ctrl+Shift+O w RStudio.
-# -----------------------------------------------------------------------------
-#  Wejście:  dataset.xlsx, dataset_demografia_depopulacja.xlsx, dml_panel_ml.csv,
-#            korekta_powiaty_jednoimienne_bdl.csv, centroidy_powiatow.csv,
-#            powiaty.geojson, powiaty_mapowanie_kodow.csv
-#  Wyjście:  outputs/ (tabele CSV, rysunki PNG, dane symulatora JSON)
-#
-#  Części pliku:
-#  0. Ustawienia     pakiety, ścieżki, stałe, wspólne funkcje pomocnicze
-#  1. Dane           wczytanie, czyszczenie, klasyfikacja peryferyjności
-#  2. Ekonometria    pooled OLS, FE, ekonometria przestrzenna
-#  3. ML             XGBoost, porównanie modeli, ważność cech, progi, GW-XGBoost
-#  4. Prognoza       elastic net, prognoza do 2030, porównanie klas, typologia
-#  5. Scenariusze    scenariusze interwencji i ich istotność
-#  6. Mapy           rysunki i mapy
-#  7. Uruchomienie   funkcja main() wywołująca etapy po kolei
-# =============================================================================
+# Depopulacja powiatów peryferyjnych: GIS + ML
+# Części pliku: Ctrl+Shift+O
 
-# Przełącznik: TRUE = uruchomienie pliku (Rscript, Source, Command+A) liczy całą
-# analizę. FALSE = tylko wczytuje funkcje, np. do nauki krok po kroku.
+# TRUE = cała analiza, FALSE = tylko funkcje
 URUCHOM_ANALIZE <- TRUE
 
-# W RStudio ustawiamy folder roboczy na folder z tym plikiem, żeby ścieżki
-# względne (dane, outputs/) działały niezależnie od sposobu uruchomienia.
-if (interactive() && requireNamespace("rstudioapi", quietly = TRUE) &&
-    rstudioapi::isAvailable()) {
-  sciezka_skryptu <- tryCatch(rstudioapi::getSourceEditorContext()$path, error = function(e) "")
-  if (nzchar(sciezka_skryptu)) setwd(dirname(sciezka_skryptu))
-}
-
 # 0. USTAWIENIA --------------------------------------------------------------
-#  Ustawienia wspólne: pakiety, ścieżki, stałe metody i małe narzędzia
-#  używane we wszystkich etapach analizy.
 
 # ---- Pakiety ----------------------------------------------------------------
-# Brakujące pakiety instalujemy automatycznie (lista jak w PAKIETY_R.txt).
 POTRZEBNE_PAKIETY <- c("dplyr", "fixest", "ggplot2", "glmnet", "htmltools", "htmlwidgets",
                        "jsonlite", "knitr", "leaflet", "nnet", "plm", "plotly", "ranger",
                        "readxl", "rmarkdown", "sf", "spatialreg", "spdep", "splm", "tidyr",
-                       "xgboost", "rstudioapi")
+                       "xgboost")
 brakujace <- POTRZEBNE_PAKIETY[!vapply(POTRZEBNE_PAKIETY, requireNamespace, logical(1), quietly = TRUE)]
 if (length(brakujace) > 0) {
   message("Instaluję brakujące pakiety: ", paste(brakujace, collapse = ", "))
@@ -56,7 +27,6 @@ suppressPackageStartupMessages({
 })
 
 # ---- Ścieżki ----------------------------------------------------------------
-# Ścieżki względne: analizę uruchamiamy z folderu projektu (plik robi to sam w RStudio).
 UPLOADS <- "."
 OUT     <- file.path(UPLOADS, "outputs")
 KEY     <- c("kod_powiatu", "rok")
@@ -64,13 +34,11 @@ NTHREAD <- max(1L, parallel::detectCores() - 1L)
 dir.create(OUT, recursive = TRUE, showWarnings = FALSE)
 
 # ---- Dane i klasyfikacja ----------------------------------------------------
-# Próg rozbieżności bilansu ludności [‰]: powyżej typowych rozbieżności
-# (99. percentyl |różnicy| w próbie peryferyjnej jest niższy; wartość podaje raport).
+# próg artefaktu granic [‰]
 PROG_ARTEFAKTU <- 5
-# Klasyfikację peryferyjności liczymy na okresie bazowym, a nie na ostatnim roku:
-# klasa z 2024 r. odzwierciedlałaby już skutki depopulacji, którą modelujemy.
+# lata bazowe klasyfikacji
 LATA_BAZOWE <- 2011:2013
-# Miasta wojewódzkie (TERYT powiatu, 4 cyfry): siedziby wojewodów i sejmików.
+# miasta wojewódzkie (TERYT)
 STOLICE_WOJ <- c("0264", "0461", "0463", "0663", "0861", "0862", "1061",
                  "1261", "1465", "1661", "1863", "2061", "2261", "2469", "2661",
                  "2862", "3064", "3262")
@@ -87,20 +55,16 @@ PREDYKTORY <- c(
   udzial_65_plus          = "udział 65+",
   gestosc_zaludnienia     = "gęstość zaludn."
 )
-# Przyrost naturalny i saldo migracji są składnikami zmiany ludności. Nie są
-# predyktorami (model nie może wyjaśniać wyniku jego własnymi składnikami),
-# służą do wykrywania artefaktów granic i opisu.
+# składniki bilansu ludności (nie predyktory)
 PREDYKTORY_DEMOGRAFICZNE <- c(
   przyrost_naturalny_1000 = "przyrost naturalny / 1000",
   saldo_migracji_1000    = "saldo migracji / 1000"
 )
 PREDYKTORY_PANEL <- PREDYKTORY
-# Cechy GW-XGBoost: predyktory z t-1, trend roczny i odległość od miasta
-# wojewódzkiego ("miasto" pominięte, bo w próbie peryferyjnej jest stałe).
+# cechy GW-XGBoost
 CECHY_GW <- c(names(PREDYKTORY), "odl_stolica_km", "rok")
 
 # ---- Walidacja --------------------------------------------------------------
-# Okno strojenia hiperparametrów: przed pierwszym rokiem testowym 2019.
 LATA_STROJENIA <- 2017:2018
 
 # ---- XGBoost ----------------------------------------------------------------
@@ -110,13 +74,11 @@ XGB_PARAMS <- list(
   nthread = NTHREAD, seed = 1
 )
 XGB_NROUNDS <- 200
-# Random search: liczba konfiguracji, maksymalna liczba drzew i wczesne
-# zatrzymanie, gdy błąd walidacyjny nie spada przez tyle drzew.
+# random search
 XGB_RS_N <- 200
 XGB_RS_MAX_ROUNDS <- 2000
 XGB_RS_EARLY_STOP <- 150
-# Konfiguracje XGBoost w jednym miejscu. Wartości startowe zastępuje strojenie
-# (etap_strojenie_xgb); wszystkie funkcje czytają je przez cfg_*().
+# konfiguracje XGBoost (nadpisuje strojenie)
 KONFIG_XGB <- new.env()
 KONFIG_XGB$prognoza <- list(
   params = modifyList(XGB_PARAMS, list(
@@ -125,32 +87,28 @@ KONFIG_XGB$prognoza <- list(
   )),
   nrounds = 250
 )
-KONFIG_XGB$determinanty <- NULL   # NULL = konfiguracja prognostyczna
-KONFIG_XGB$addytywny <- NULL      # NULL = determinanty z drzewami o głębokości 1
+KONFIG_XGB$determinanty <- NULL
+KONFIG_XGB$addytywny <- NULL
 
-# Konfiguracja XGBoost modelu prognostycznego (z opóźnioną zmianą ludności).
+# konfiguracja XGBoost: prognoza
 cfg_prognoza <- function() KONFIG_XGB$prognoza
 
-# Konfiguracja XGBoost modelu determinantów (bez opóźnionej zmiany ludności).
+# konfiguracja XGBoost: determinanty
 cfg_det <- function() if (is.null(KONFIG_XGB$determinanty)) KONFIG_XGB$prognoza else KONFIG_XGB$determinanty
 
-# Konfiguracja addytywnego XGBoost (drzewa o głębokości 1), z którego liczymy progi ALE.
+# konfiguracja XGBoost: model addytywny
 cfg_det_add <- function() {
   if (!is.null(KONFIG_XGB$addytywny)) return(KONFIG_XGB$addytywny)
   list(params = modifyList(cfg_det()$params, list(max_depth = 1)), nrounds = cfg_det()$nrounds)
 }
 
 # ---- Elastic net i prognoza -------------------------------------------------
-# alpha: 0 = ridge, 1 = lasso. Wybór alpha i lambda na średnim RMSE z ostatnich
-# ENET_LATA_WALIDACJI lat uczących, z których każdy ma co najmniej
-# ENET_MIN_LAT_UCZACYCH lata danych wcześniej.
 ENET_ALPHA <- c(0, 0.2, 0.5, 0.8, 1)
 ENET_LATA_WALIDACJI <- 3
 ENET_MIN_LAT_UCZACYCH <- 2
-# Średnią historyczną zmiany ludności liczymy od 2014 r.: wcześniej brak salda
-# migracji, więc nie da się wykryć artefaktów zmian granic.
+# średnia historyczna od 2014 (brak salda migracji wcześniej)
 ROK_OD_SR_DEP <- 2014
-# Lata startu prognoz "wstecz" do kalibracji przedziałów według horyzontu.
+# lata startu kalibracji przedziałów
 LATA_STARTU_KALIBRACJI <- 2017:2023
 
 # ---- Rysunki ----------------------------------------------------------------
@@ -160,15 +118,13 @@ NAZWY_KLAS <- c(peryferyjne = "peryferie", polperyferyjne = "półperyferie",
                 rdzeniowe = "rdzeń")
 
 # ---- Narzędzia --------------------------------------------------------------
-# Pierwiastek błędu średniokwadratowego.
+# RMSE
 rmse <- function(y, p) sqrt(mean((y - p)^2))
 
-# Średni błąd bezwzględny.
+# MAE
 mae <- function(y, p) mean(abs(y - p))
 
-# Dla każdego roku testowego dzieli dane na uczące (lata wcześniejsze) i testowe
-# (ten rok) i wywołuje ocen(train, test, rok_test). Lata bez danych pomija.
-# To schemat walidacji kroczącej ex ante: model nigdy nie widzi roku, który ocenia.
+# podział na lata uczące i testowe
 po_latach_testowych <- function(d, lata_testowe, ocen) {
   wyniki <- lapply(lata_testowe, function(rok_test) {
     train <- d %>% filter(rok < rok_test)
@@ -179,22 +135,18 @@ po_latach_testowych <- function(d, lata_testowe, ocen) {
   Filter(Negate(is.null), wyniki)
 }
 
-# Walidacja krocząca, gdy ocena jednego roku zwraca tabelę: tabele z lat sklejone.
+# walidacja krocząca
 walidacja_kroczaca <- function(d, lata_testowe, ocen) {
   bind_rows(po_latach_testowych(d, lata_testowe, ocen))
 }
 
-# Walidacja krocząca, gdy ocena jednego roku zwraca listę tabel (np. wyniki
-# i błędy): każda tabela sklejona osobno z wszystkich lat.
+# walidacja krocząca (kilka tabel)
 walidacja_kroczaca_lista <- function(d, lata_testowe, ocen) {
   lata <- po_latach_testowych(d, lata_testowe, ocen)
   lapply(setNames(nm = names(lata[[1]])), function(n) bind_rows(lapply(lata, `[[`, n)))
 }
 
-# Panelowy test Diebolda-Mariano: czy średnia różnica kwadratów błędów dwóch
-# modeli (A - B) różni się od zera. Regresja różnicy na stałą z błędami
-# standardowymi klastrowanymi po powiecie; ujemna różnica = model A dokładniejszy.
-# lat_lepszy = w ilu latach średnia różnica jest ujemna.
+# test Diebolda-Mariano
 test_dm <- function(dane, roznica) {
   dane$roznica_dm <- roznica
   m <- fixest::feols(roznica_dm ~ 1, data = dane, cluster = ~kod_powiatu)
@@ -202,19 +154,14 @@ test_dm <- function(dane, roznica) {
              lat_lepszy = sum(tapply(roznica, dane$rok, mean) < 0))
 }
 
-# Zapisuje tabelę do outputs/ jako CSV w UTF-8, bez numerów wierszy.
+# zapis CSV do outputs/
 zapisz <- function(df, plik) {
   write.csv(df, file.path(OUT, plik), row.names = FALSE, fileEncoding = "UTF-8")
 }
 
 # 1. DANE --------------------------------------------------------------------
-#  Etap 1: dane. Wczytanie i czyszczenie danych GUS, korekta powiatów jednoimiennych,
-#  zmienna zależna z poprawką artefaktów zmian granic, klasyfikacja peryferyjności,
-#  współrzędne i odległości od miast wojewódzkich, audyty jakości danych.
 
-# dataset.xlsx zawiera sztuczne duplikaty (błędne scalenie many-to-many):
-# pary (powiat, rok) powtarzają się 16 lub 32 razy. Zamiast keep='first'
-# agregujemy medianą w obrębie pary klucza (odporna na pojedyncze błędne rekordy).
+# wczytanie i czyszczenie danych
 wczytaj_i_oczysc <- function(korekta_jednoimiennych = TRUE) {
   eko  <- read_excel(file.path(UPLOADS, "dataset.xlsx")) %>%
     mutate(kod_powiatu = trimws(as.character(kod_powiatu)))
@@ -255,20 +202,7 @@ wczytaj_i_oczysc <- function(korekta_jednoimiennych = TRUE) {
     )
 }
 
-# Powiaty jednoimienne (10 par, np. brzeski opolski i brzeski małopolski).
-# W dataset.xlsx dane rynku pracy, płac i REGON zostały do nich dołączone po
-# NAZWIE powiatu, więc każdy z pary dostał wiersze obu powiatów po połowie.
-# Mediana z takiej grupy to średnia dwóch powiatów: jeden ma wartość zawyżoną,
-# drugi zaniżoną. Prawdziwe wartości pobraliśmy z BDL GUS (API, zmienne:
-# 60270 stopa bezrobocia rejestrowanego, 64429 wynagrodzenia w relacji do
-# średniej krajowej, 60530 podmioty REGON na 10 tys. ludności) do pliku
-# korekta_powiaty_jednoimienne_bdl.csv i wybieramy z dwóch wersji tę właściwą:
-#  - bezrobocie i płace: wersja równa wartości z GUS (zgodność co do 0,1);
-#  - REGON: kolumna w dataset.xlsx obejmuje część podmiotów, więc nie jest
-#    równa wskaźnikowi GUS; wyższą wersję dostaje powiat, który według GUS ma
-#    więcej podmiotów (odwrotne przypisanie dawałoby nierealne proporcje).
-# Pozostałe pomieszane kolumny (sekcje PKD, jednostki nowo zarejestrowane)
-# nie są używane w analizie.
+# korekta powiatów jednoimiennych (BDL)
 popraw_powiaty_jednoimienne <- function(eko, czyste) {
   plik <- file.path(UPLOADS, "korekta_powiaty_jednoimienne_bdl.csv")
   if (!file.exists(plik)) {
@@ -307,7 +241,6 @@ popraw_powiaty_jednoimienne <- function(eko, czyste) {
     mutate(regon_ok = ifelse(regon_gus == max(regon_gus), regon_hi, regon_lo)) %>%
     ungroup()
 
-  # kontrola: bezrobocie i płace z GUS muszą być jedną z dwóch wersji
   sprawdz <- eko %>% filter(kod_powiatu %in% gus$kod_powiatu) %>%
     distinct(kod_powiatu, rok) %>% left_join(gus, by = KEY) %>% left_join(pop, by = KEY)
   odch <- max(abs(sprawdz$bez_ok - sprawdz$bezrobocie_rejestrowane),
@@ -328,9 +261,7 @@ popraw_powiaty_jednoimienne <- function(eko, czyste) {
   out
 }
 
-# Ile powiatów zmieniło klasę peryferyjności dzięki korekcie powiatów
-# jednoimiennych: klasyfikację liczymy drugi raz na danych bez korekty
-# i porównujemy. Wynik trafia do raportu (sekcja 2).
+# wpływ korekty na klasyfikację
 wplyw_korekty_na_klasy <- function(klasy, coords) {
   panel_bez <- wzbogac_panel_ml(dodaj_zmienne(suppressMessages(
     wczytaj_i_oczysc(korekta_jednoimiennych = FALSE))))
@@ -350,8 +281,7 @@ wplyw_korekty_na_klasy <- function(klasy, coords) {
   wynik
 }
 
-# Kontrola jakości zmiennych liczbowych: braki, zakres, mediana i liczba wartości skrajnych
-# (dalej niż 6 MAD od mediany). Zapisuje tabelę do kontroli, niczego nie zmienia w danych.
+# kontrola jakości zmiennych
 raport_jakosci_danych <- function(panel) {
   numeryczne <- names(panel)[vapply(panel, is.numeric, logical(1))]
   podsumowanie <- bind_rows(lapply(numeryczne, function(nm) {
@@ -375,7 +305,7 @@ raport_jakosci_danych <- function(panel) {
   podsumowanie
 }
 
-# Wczytuje przyrost naturalny i saldo migracji na 1000 mieszkańców z dml_panel_ml.csv.
+# przyrost naturalny i saldo migracji
 wczytaj_panel_ml <- function() {
   plik <- file.path(UPLOADS, "dml_panel_ml.csv")
   if (!file.exists(plik)) {
@@ -391,8 +321,7 @@ wczytaj_panel_ml <- function() {
     distinct(kod_powiatu, rok, .keep_all = TRUE)
 }
 
-# Dołącza do panelu przyrost naturalny i saldo migracji (składniki bilansu ludności),
-# jeśli nie ma ich w danych głównych. Bez nich nie da się wykryć artefaktów zmian granic.
+# dołączenie składników bilansu ludności
 wzbogac_panel_ml <- function(panel) {
   potrzebne <- names(PREDYKTORY_DEMOGRAFICZNE)
   dodatkowe <- wczytaj_panel_ml()
@@ -422,8 +351,7 @@ wzbogac_panel_ml <- function(panel) {
                               paste0(potrzebne, ".y"))))
 }
 
-# Liczy zmienne pochodne (firmy na 1000 mieszk., płace względem kraju) i zmienną zależną dep:
-# roczną zmianę ludności na 1000 mieszk. z poprawką artefaktów zmian granic z bilansu ludności.
+# zmienne pochodne i zmienna zależna dep
 dodaj_zmienne <- function(df) {
   regon <- "podmioty_gospodarki_narodowej_wpisane_do_rejestru_regon_razem"
   df <- df %>%
@@ -433,16 +361,6 @@ dodaj_zmienne <- function(df) {
       miasto        = as.integer(as.logical(miasto_na_prawach))
     )
 
-  # Zmienna zależna: roczna zmiana ludności na 1000 mieszk.
-  # Artefakty zmian granic wykrywamy z BILANSU LUDNOŚCI: zmiana ludności
-  # powinna być równa przyrostowi naturalnemu + saldu migracji. Gdy różnica
-  # przekracza PROG_ARTEFAKTU, ludność zmieniła się przez przesunięcie granic,
-  # a nie przez zjawiska demograficzne; wtedy zmianę ludności zastępujemy sumą
-  # składników. Wcześniejsza winsoryzacja 1/99 percentyla (a) przycinała
-  # prawdziwe skrajne spadki najbardziej wyludniających się powiatów,
-  # (b) pomijała część artefaktów, (c) liczyła granice z całego okresu, czyli
-  # także z lat testowych. Reguła bilansowa działa na pojedynczej obserwacji,
-  # więc nie korzysta z informacji z innych lat.
   y <- "zmiana_ludnosci_1000"
   sk <- df$przyrost_naturalny_1000 + df$saldo_migracji_1000
   artefakt <- !is.na(sk) & !is.na(df[[y]]) & abs(df[[y]] - sk) > PROG_ARTEFAKTU
@@ -453,8 +371,7 @@ dodaj_zmienne <- function(df) {
   )
 }
 
-# Indeks rdzeniowości = średnia ze standaryzowanych: log gęstości, płac, firm i dochodów
-# własnych z lat bazowych. Tercyle indeksu dają klasy: peryferie, półperyferie, rdzeń.
+# klasyfikacja peryferyjności (tercyle)
 sklasyfikuj_peryferyjnosc <- function(df, lata = LATA_BAZOWE) {
   z    <- function(x) (x - mean(x, na.rm = TRUE)) / sd(x, na.rm = TRUE)
   comp <- c("gestosc_zaludnienia", "wage_rel", "podmioty_1000", "doch_wlasne_pc")
@@ -473,12 +390,11 @@ sklasyfikuj_peryferyjnosc <- function(df, lata = LATA_BAZOWE) {
     select(kod_powiatu, klasa, indeks_rdzeniowosci)
 }
 
-# Wczytuje centroidy powiatów i przelicza je na kilometry (prosta projekcja, wystarczająca dla Polski).
+# centroidy powiatów [km]
 wczytaj_wspolrzedne <- function() {
   plik <- file.path(UPLOADS, "centroidy_powiatow.csv")
   if (!file.exists(plik)) return(NULL)
   w <- read.csv(plik, stringsAsFactors = FALSE)
-  # prosta projekcja równoprostokątna (km) - wystarczająca dla obszaru Polski
   lat0 <- mean(w$lat) * pi / 180
   data.frame(kod = as.character(w$kod_powiatu),
              lon = w$lon,
@@ -487,8 +403,7 @@ wczytaj_wspolrzedne <- function() {
              y   = w$lat * 110.57)
 }
 
-# Odległość (km, po prostej) centroidu powiatu od centroidu najbliższego miasta
-# wojewódzkiego. Prosta miara dostępności - nie uwzględnia sieci drogowej.
+# odległość od miasta wojewódzkiego
 odleglosc_od_stolic <- function(coords) {
   mapowanie <- read.csv(file.path(UPLOADS, "powiaty_mapowanie_kodow.csv"),
                         colClasses = "character", fileEncoding = "UTF-8")
@@ -503,10 +418,10 @@ odleglosc_od_stolic <- function(coords) {
              odl_stolica_km = sqrt(apply(D, 1, min)))
 }
 
-# Cechy stałe w czasie dostępne w panelu (obecnie: odległość od stolicy woj.).
+# cechy stałe w czasie
 cechy_statyczne <- function(d) intersect("odl_stolica_km", names(d))
 
-# Dołącza nazwy powiatów (z mapowania kodów na PRG) do tabeli rankingu.
+# nazwy powiatów
 dolacz_nazwy_powiatow <- function(ranking) {
   plik <- file.path(UPLOADS, "powiaty_mapowanie_kodow.csv")
   if (!file.exists(plik)) {
@@ -535,6 +450,7 @@ dolacz_nazwy_powiatow <- function(ranking) {
     select(ranking_ryzyka, kod_powiatu, nazwa_powiatu, everything())
 }
 
+# granice powiatów
 wczytaj_granice <- function() {
   if (!requireNamespace("sf", quietly = TRUE)) {
     stop("Mapy wymagają pakietu 'sf': install.packages('sf').")
@@ -550,6 +466,7 @@ wczytaj_granice <- function() {
   sf::st_make_valid(g)
 }
 
+# audyt pokrycia źródeł
 audyt_pokrycia_zrodel <- function() {
   eko <- read_excel(file.path(UPLOADS, "dataset.xlsx")) %>%
     transmute(kod_powiatu = trimws(as.character(kod_powiatu)),
@@ -598,7 +515,7 @@ audyt_pokrycia_zrodel <- function() {
   invisible(podsumowanie)
 }
 
-# Zapisuje, ile obserwacji, powiatów i lat obejmuje każdy zbiór danych (panel, regresja, ML).
+# zakresy zbiorów danych
 raportuj_zakresy_modeli <- function(panel, d, d_panel) {
   data.frame(
     zbior = c("panel_clean", "regresja_FE", "modele_panelowe_XGBoost"),
@@ -617,23 +534,16 @@ raportuj_zakresy_modeli <- function(panel, d, d_panel) {
     zapisz("zakresy_modeli.csv")
 }
 
-# Etap 1: buduje panel powiatów (dane, korekty, zmienne pochodne, odległości),
-# klasyfikuje peryferyjność i zostawia do dalszych analiz powiaty peryferyjne.
-# Zwraca listę: panel (peryferie), panel_all (380 powiatów), coords, klasy,
-# granice oraz macierz regresji d ze standaryzowanymi predyktorami zpreds.
+# ETAP: dane
 etap_dane <- function() {
   panel <- wzbogac_panel_ml(dodaj_zmienne(wczytaj_i_oczysc()))
   coords <- wczytaj_wspolrzedne()
   if (!is.null(coords)) {
     panel <- left_join(panel, odleglosc_od_stolic(coords), by = "kod_powiatu")
   }
-  # Klasyfikacja na pełnym panelu (380 powiatów, lata bazowe); dalsze analizy
-  # dotyczą najniższego tercyla rdzeniowości.
   klasy <- sklasyfikuj_peryferyjnosc(panel)
   wplyw_korekty_na_klasy(klasy, coords)
   zapisz(klasy, "klasy_peryferyjnosci.csv")
-  # Zmiana ludności w 2010 r. jest niespójna z szeregiem ludności, więc rok
-  # bazowy wyłączamy przed każdą analizą.
   panel_all <- left_join(panel, klasy, by = "kod_powiatu") %>% filter(rok >= 2011)
   panel <- panel_all %>% filter(klasa == "peryferyjne") %>% droplevels()
   granice <- wczytaj_granice()
@@ -649,15 +559,8 @@ etap_dane <- function() {
 }
 
 # 2. EKONOMETRIA -------------------------------------------------------------
-#  Etapy 3 i 9: ekonometria. Determinanty depopulacji w modelach pooled OLS i panel FE
-#  (z testem Hausmana), analiza wrażliwości na braki danych o lekarzach oraz ekonometria
-#  przestrzenna (SAR, SEM, SDM i pokrewne) na wszystkich powiatach.
 
-# Predyktory wchodzą do regresji z OPÓŹNIENIEM t-1. Wersja jednoczesna była
-# obciążona mechanicznie: gęstość zaludnienia = ludność / powierzchnia, a firmy,
-# dochody i lekarze są liczone per capita, więc zmiana ludności w roku t
-# zmienia je w tym samym roku "z definicji" (stąd beta gęstości +6 w FE).
-# Gęstość wchodzi w logarytmie (silna prawoskośność).
+# macierz regresji (t-1, standaryzacja)
 przygotuj_macierz <- function(df) {
   d <- df %>%
     arrange(kod_powiatu, rok) %>%
@@ -667,30 +570,24 @@ przygotuj_macierz <- function(df) {
     ungroup() %>%
     select(all_of(c(names(PREDYKTORY_PANEL), "dep", "kod_powiatu", "rok", "miasto"))) %>%
     drop_na()
-  # standaryzacja predyktorów -> współczynniki porównywalne
   for (nm in names(PREDYKTORY_PANEL)) d[[paste0(nm, "_z")]] <- as.numeric(scale(d[[nm]]))
   list(d = d, zpreds = paste0(names(PREDYKTORY_PANEL), "_z"))
 }
 
-# Pooled OLS z efektami stałymi lat i SE klastrowanymi po powiecie
+# pooled OLS
 regresja_laczna <- function(d, zpreds) {
-  # "miasto" jest stałe w próbie peryferyjnej (same powiaty ziemskie) - wtedy
-  # nie wchodzi do modelu zamiast dawać współczynnik NA.
   rhs <- if (n_distinct(d$miasto) > 1) c(zpreds, "miasto") else zpreds
   f <- as.formula(paste("dep ~", paste(rhs, collapse = " + "), "| rok"))
   feols(f, data = d, cluster = ~kod_powiatu)
 }
 
-# Panel FE (powiat + rok) z błędami klastrowanymi po powiecie oraz test Hausmana FE vs RE.
+# panel FE + test Hausmana
 modele_panelowe <- function(d, zpreds) {
   rhs <- paste(zpreds, collapse = " + ")
 
-  # FE dwukierunkowe (powiat + rok), SE klastrowane po powiecie
   fe <- feols(as.formula(paste("dep ~", rhs, "| kod_powiatu + rok")),
               data = d, cluster = ~kod_powiatu)
 
-  # Hausman FE vs RE (plm): identyczna specyfikacja w obu modelach,
-  # efekty czasu jako dummies, efekt powiatu: within vs random.
   pd   <- pdata.frame(as.data.frame(d), index = c("kod_powiatu", "rok"))
   f_pl <- as.formula(paste("dep ~", rhs, "+ factor(rok)"))
   fe_p <- plm(f_pl, data = pd, model = "within")
@@ -698,9 +595,8 @@ modele_panelowe <- function(d, zpreds) {
   list(fe = fe, haus = phtest(fe_p, re_p))
 }
 
-# Prognoza z panelowego modelu FE uczonego na danych uczących (efekt stały powiatu + predyktory).
+# prognoza FE
 predykcja_fe <- function(train, test, cechy) {
-  # cechy stałe w czasie są pochłaniane przez efekt stały powiatu
   cechy_fe <- setdiff(cechy, c("x", "y", "odl_stolica_km"))
   formula_fe <- as.formula(paste(
     "dep ~", paste(cechy_fe, collapse = " + "), "| kod_powiatu"
@@ -709,16 +605,7 @@ predykcja_fe <- function(train, test, cechy) {
   as.numeric(predict(model, newdata = test))
 }
 
-# Pełny panel 380 powiatów (zbalansowany), sąsiedztwo graniczne (queen)
-# z powiaty.geojson, macierz W standaryzowana wierszami. Ta sama specyfikacja
-# co FE: predyktory z t-1, standaryzowane, efekty stałe powiatu i roku
-# (wszystkie modele przestrzenne są wersjami "FE": model = "within", twoways).
-# Nazewnictwo splm: "lambda" = opóźnienie przestrzenne y (rho w podręcznikach),
-# "rho" = autokorelacja błędu (lambda w podręcznikach) - w wynikach ujednolicone.
-# Sąsiedztwo graniczne (queen) dla podanych kodów, w kolejności `kody`.
-# Układ PL-1992 (płaski): bez geometrii sferycznej s2, która odrzuca drobne
-# błędy topologii w granicach z geoportalu. Powiat bez sąsiada (wyspa)
-# dostaje najbliższy powiat jako sąsiada.
+# macierz sąsiedztwa (queen)
 sasiedztwo_graniczne <- function(kody, granice) {
   g <- sf::st_make_valid(sf::st_transform(
     granice[match(kody, granice$kod_powiatu), ], 2180))
@@ -733,10 +620,7 @@ sasiedztwo_graniczne <- function(kody, granice) {
   list(nb = nb, lw = lw, Wm = spdep::listw2mat(lw))
 }
 
-# Cechy w stylu SDM dla modeli ML: średnie z SĄSIADÓW GRANICZNYCH (wszyscy
-# sąsiedzi, także spoza peryferii) z roku t-1 dla predyktorów (W·X) i zmiany
-# ludności (W·y). Wartości z t-1 są znane w chwili prognozy - brak wycieku.
-# Średnia liczona po sąsiadach z dostępnymi danymi.
+# cechy sąsiadów W·X, W·y
 cechy_sdm <- function(panel_all, granice) {
   kody <- sort(intersect(unique(panel_all$kod_powiatu), granice$kod_powiatu))
   A <- (sasiedztwo_graniczne(kody, granice)$Wm > 0) * 1
@@ -744,7 +628,7 @@ cechy_sdm <- function(panel_all, granice) {
   lata <- sort(unique(panel_all$rok))
   wynik <- bind_rows(lapply(lata, function(r) {
     dr <- panel_all %>% filter(rok == r)
-    out <- data.frame(kod_powiatu = kody, rok = r + 1)   # wartość z r -> cecha dla r+1
+    out <- data.frame(kod_powiatu = kody, rok = r + 1)  # wartość z r -> cecha dla r+1
     for (v in zmienne) {
       x <- dr[[v]][match(kody, dr$kod_powiatu)]
       ok <- is.finite(x)
@@ -757,9 +641,7 @@ cechy_sdm <- function(panel_all, granice) {
   wynik
 }
 
-# Ekonometria przestrzenna na zbalansowanym panelu wszystkich powiatów: Moran I reszt FE,
-# testy LM, modele SAR, SEM, SARAR, SDM, SDEM z efektami stałymi, test Walda SDM vs SAR
-# i efekty bezpośrednie/pośrednie. Wyniki trafiają do outputs/przestrzenne_*.csv.
+# ekonometria przestrzenna: LM, SAR, SEM, SDM, SDEM
 ekonometria_przestrzenna <- function(panel_all, granice) {
   m <- przygotuj_macierz(panel_all)
   d <- m$d
@@ -772,7 +654,6 @@ ekonometria_przestrzenna <- function(panel_all, granice) {
   S <- sasiedztwo_graniczne(kody, granice)
   nb <- S$nb; lw <- S$lw; Wm <- S$Wm
 
-  # przestrzenne opóźnienia predyktorów WX (rok po roku; kolejność = kody)
   wx <- paste0("W_", m$zpreds)
   for (j in seq_along(m$zpreds)) {
     d[[wx[j]]] <- NA_real_
@@ -786,8 +667,6 @@ ekonometria_przestrzenna <- function(panel_all, granice) {
   f_wx <- as.formula(paste("dep ~", paste(c(m$zpreds, wx), collapse = " + ")))
   idx <- c("kod_powiatu", "rok")
 
-  # (1) Moran I reszt FE (powiat + rok) w każdym roku - test dwustronny,
-  # bo zależność może być ujemna
   fe <- feols(as.formula(paste("dep ~", paste(m$zpreds, collapse = " + "),
                                "| kod_powiatu + rok")), data = d)
   d$reszta_fe <- resid(fe)
@@ -796,7 +675,6 @@ ekonometria_przestrzenna <- function(panel_all, granice) {
     data.frame(rok = r, moran_i = unname(t$estimate[1]), p = t$p.value)
   }))
 
-  # (2) testy LM dla panelu z efektami stałymi
   lm_testy <- bind_rows(lapply(c("lml", "lme", "rlml", "rlme"), function(tt) {
     r <- tryCatch(splm::slmtest(f, data = d, listw = lw, test = tt,
                                 model = "within", effect = "twoways",
@@ -808,7 +686,6 @@ ekonometria_przestrzenna <- function(panel_all, granice) {
     mutate(opis = c(lml = "LM-lag (SAR)", lme = "LM-error (SEM)",
                     rlml = "odporny LM-lag", rlme = "odporny LM-error")[test])
 
-  # (3) estymacja ML panelowych modeli przestrzennych z efektami stałymi
   spec <- list(
     SAR   = list(f = f,    lag = TRUE,  err = "none"),
     SEM   = list(f = f,    lag = FALSE, err = "b"),
@@ -832,12 +709,9 @@ ekonometria_przestrzenna <- function(panel_all, granice) {
                beta = unname(coef(fe)), se = unname(se(fe)), p = unname(pvalue(fe))),
     wsp)
 
-  # (4) test Walda: czy SDM redukuje się do SAR (wszystkie theta = 0)?
   wald <- tryCatch({
     mod <- modele$SDM
     b <- mod$coefficients; V <- as.matrix(mod$vcov)
-    # splm nie nadaje nazw macierzy kowariancji; bez parametru lambda,
-    # jeśli ten jest przechowywany osobno (arcoef)
     nm_v <- if (nrow(V) == length(b)) names(b) else setdiff(names(b), "lambda")
     dimnames(V) <- list(nm_v, nm_v)
     th <- intersect(wx, nm_v)
@@ -846,12 +720,6 @@ ekonometria_przestrzenna <- function(panel_all, granice) {
                df = length(th), p = pchisq(stat, length(th), lower.tail = FALSE))
   }, error = function(e) { message("Wald SDM: ", conditionMessage(e)); NULL })
 
-  # (5) efekty bezpośrednie / pośrednie / całkowite (LeSage & Pace 2009)
-  # SAR: S = (I - rho W)^-1, bezpośredni = beta * śr(diag S), całkowity = beta/(1-rho)
-  # SDM: bezpośredni = beta * śr(diag S) + theta * śr(diag S W),
-  #      całkowity = (beta + theta)/(1-rho)
-  # Istotność: Monte Carlo, 500 losowań z niezależnych rozkładów normalnych
-  # oszacowań (przybliżenie; spatialreg::impacts nie obsługuje obiektów splm).
   efekty <- function(nazwa) {
     ct <- summary(modele[[nazwa]])$CoefTable
     i_rho <- which(rownames(ct) == "lambda")
@@ -887,7 +755,7 @@ ekonometria_przestrzenna <- function(panel_all, granice) {
        n_powiatow = length(kody), sasiedzi_sr = mean(spdep::card(nb)))
 }
 
-# Uzupełnia brakujące lata liczby lekarzy interpolacją liniową w obrębie powiatu (tylko do analizy wrażliwości).
+# interpolacja braków: lekarze
 imputuj_lekarzy_interpolacja <- function(panel) {
   panel %>%
     arrange(kod_powiatu, rok) %>%
@@ -898,8 +766,6 @@ imputuj_lekarzy_interpolacja <- function(panel) {
         ok <- !is.na(lekarze_10tys)
         if (sum(ok) >= 2) {
           wartosc <- lekarze_10tys
-          # Tylko pojedyncza luka pomiędzy dwiema obserwacjami
-          # tego samego powiatu; braków na krańcach szeregu nie uzupełniamy.
           wewnatrz <- is.na(wartosc) &
             !is.na(dplyr::lag(wartosc)) &
             !is.na(dplyr::lead(wartosc))
@@ -921,7 +787,7 @@ imputuj_lekarzy_interpolacja <- function(panel) {
     select(-lekarze_10tys_brak)
 }
 
-# Sprawdza, czy wynik FE zmienia się, gdy brakujące dane o lekarzach uzupełnimy interpolacją.
+# wrażliwość FE na braki: lekarze
 analiza_wrazliwosci_lekarze <- function(panel) {
   panel_imp <- imputuj_lekarzy_interpolacja(panel)
   m0 <- przygotuj_macierz(panel)
@@ -952,7 +818,7 @@ analiza_wrazliwosci_lekarze <- function(panel) {
   invisible(porownanie)
 }
 
-# Zapisuje współczynniki pooled OLS i FE z błędami standardowymi i R².
+# zapis współczynników OLS i FE
 zapisz_wspolczynniki <- function(pooled, fe) {
   wsp_tab <- function(model, nazwa, r2) data.frame(
     model = nazwa, zmienna = sub("_z$", "", names(coef(model))),
@@ -963,8 +829,7 @@ zapisz_wspolczynniki <- function(pooled, fe) {
          "wspolczynniki_regresji.csv")
 }
 
-# Etap 3: determinanty depopulacji w modelach pooled OLS i panel FE
-# (z testem Hausmana) oraz wykres trendu depopulacji.
+# ETAP: ekonometria
 etap_ekonometria <- function(dane) {
   pooled <- regresja_laczna(dane$d, dane$zpreds)
   pan <- modele_panelowe(dane$d, dane$zpreds)
@@ -973,23 +838,14 @@ etap_ekonometria <- function(dane) {
   list(pooled = pooled, fe = pan$fe, hausman = pan$haus)
 }
 
-# Etap 9: ekonometria przestrzenna na wszystkich powiatach (testy LM, SAR,
-# SEM, SARAR, SDM, SDEM, efekty bezpośrednie i pośrednie).
+# ETAP: ekonometria przestrzenna
 etap_ekonometria_przestrzenna <- function(dane) {
   ekonometria_przestrzenna(dane$panel_all, dane$granice)
 }
 
 # 3. UCZENIE MASZYNOWE -------------------------------------------------------
-#  Etapy 2, 4 i 10: uczenie maszynowe. Strojenie XGBoost przed okresem testowym, porównanie
-#  modeli w walidacji kroczącej 2019-2024 (test odporności 13 modeli z testem DM i korektą Holma),
-#  model determinantów (ważność cech, progi ALE, interakcje), GW-XGBoost, diagnostyka przestrzenna
-#  i walidacja przestrzenno-czasowa.
-#
-#  GW-XGBoost: dla każdego powiatu osobny XGBoost na wszystkich powiato-latach, z wagami z jądra
-#  przestrzennego (k najbliższych powiatów, jądro bisquare). SHAP z lokalnego modelu daje lokalne
-#  ważności i kierunki wpływu cech (analogia do GWR, ale nieliniowo).
 
-# Dane do GW-XGBoost: predyktory z t-1, centroidy powiatów i macierz odległości między nimi.
+# GW-XGBoost: dane
 przygotuj_gw <- function(panel, coords) {
   d <- panel %>%
     arrange(kod_powiatu, rok) %>%
@@ -1007,15 +863,14 @@ przygotuj_gw <- function(panel, coords) {
   list(d = d, cent = cent, D = D)
 }
 
-# wagi powiatów wokół powiatu i: bisquare, adaptacyjne pasmo (k sąsiadów)
+# GW-XGBoost: wagi jądra bisquare
 wagi_jadra <- function(odl, k) {
-  if (is.infinite(k)) return(rep(1, length(odl)))        # model globalny
+  if (is.infinite(k)) return(rep(1, length(odl)))  # model globalny
   h <- sort(odl)[min(k + 1, length(odl))]
   ifelse(odl < h, (1 - (odl / h)^2)^2, 0)
 }
 
-# Lokalny XGBoost dla powiatu i: obserwacje ważone jądrem odległości (k najbliższych powiatów).
-# wylacz_focal = TRUE pomija sam powiat i (do walidacji leave-location-out).
+# GW-XGBoost: model lokalny
 dopasuj_lokalnie <- function(G, i, k, wylacz_focal = FALSE) {
   w_pow <- wagi_jadra(G$D[i, ], k)
   if (wylacz_focal) w_pow[i] <- 0
@@ -1026,9 +881,9 @@ dopasuj_lokalnie <- function(G, i, k, wylacz_focal = FALSE) {
   xgb.train(params = XGB_PARAMS, data = dtr, nrounds = XGB_NROUNDS, verbose = 0)
 }
 
-# RMSE leave-location-out: model dla powiatu i uczony BEZ jego obserwacji
+# GW-XGBoost: CV leave-location-out
 cv_przestrzenne <- function(G, k, n_focal = 40, seed = 1) {
-  set.seed(seed)                                   # te same powiaty dla każdego k
+  set.seed(seed)  # te same powiaty dla każdego k
   idx <- sample(nrow(G$cent), min(n_focal, nrow(G$cent)))
   bl <- lapply(idx, function(i) {
     m    <- dopasuj_lokalnie(G, i, k, wylacz_focal = TRUE)
@@ -1040,7 +895,7 @@ cv_przestrzenne <- function(G, k, n_focal = 40, seed = 1) {
   sqrt(mean((bl$y - bl$p)^2))
 }
 
-# Wybiera liczbę sąsiadów k dla GW-XGBoost na podstawie błędu walidacji leave-location-out.
+# GW-XGBoost: wybór pasma k
 wybierz_pasmo <- function(G, siatka = c(30, 60, 100, 150, Inf)) {
   wyn <- data.frame(k = siatka,
                     rmse_cv = vapply(siatka, function(k) cv_przestrzenne(G, k),
@@ -1049,8 +904,7 @@ wybierz_pasmo <- function(G, siatka = c(30, 60, 100, 150, Inf)) {
   wyn
 }
 
-# Panelowy XGBoost prognozujący przyszły rok. Wszystkie zmienne ekonomiczne
-# są opóźnione, aby uniknąć używania informacji z prognozowanego roku.
+# dane XGBoost: model prognostyczny
 przygotuj_dane_xgb_panel <- function(panel, coords = NULL) {
   panel <- wzbogac_panel_ml(panel)
 
@@ -1084,8 +938,7 @@ przygotuj_dane_xgb_panel <- function(panel, coords = NULL) {
   list(d = d, cechy = cechy)
 }
 
-# Specyfikacja determinantów nie zawiera opóźnionej zmiennej zależnej.
-# Dzięki temu jej ważność nie jest miarą samej bezwładności depopulacji.
+# dane XGBoost: model determinantów
 przygotuj_dane_xgb_determinanty <- function(panel, coords = NULL) {
   panel <- wzbogac_panel_ml(panel)
   d <- panel %>%
@@ -1114,7 +967,7 @@ przygotuj_dane_xgb_determinanty <- function(panel, coords = NULL) {
   list(d = d, cechy = cechy)
 }
 
-# AUC z rang (statystyka Manna-Whitneya): jak dobrze prognoza odróżnia spadek ludności od wzrostu.
+# AUC
 auc_rank <- function(y, score) {
   y <- as.integer(y)
   ok <- is.finite(score) & !is.na(y)
@@ -1127,8 +980,7 @@ auc_rank <- function(y, score) {
   (sum(r[y == 1L]) - n1 * (n1 + 1) / 2) / (n1 * n0)
 }
 
-# Metryki pomocniczej klasyfikacji "czy ludność spadnie" (AUC, czułość, swoistość, F1),
-# bo przy ok. 94% spadków sama trafność (accuracy) nic nie mówi.
+# metryki klasyfikacji spadku ludności
 metryki_klasyfikacji_depopulacji <- function(y, p, prog = 0) {
   y_bin <- as.integer(y < 0)
   pred_bin <- as.integer(p < prog)
@@ -1148,7 +1000,6 @@ metryki_klasyfikacji_depopulacji <- function(y, p, prog = 0) {
   data.frame(
     auc = auc_rank(y_bin, -p),
     accuracy = mean(y_bin == pred_bin),
-    # przy ~95% obserwacji ze spadkiem accuracy jest mało informatywna
     balanced_accuracy = mean(c(recall, specificity), na.rm = TRUE),
     sensitivity = recall,
     specificity = specificity,
@@ -1159,27 +1010,23 @@ metryki_klasyfikacji_depopulacji <- function(y, p, prog = 0) {
   )
 }
 
-# Uczy XGBoost przewidywać zmianę ludności (dep) z podanych cech przy danej
-# konfiguracji (lista params + nrounds).
+# uczenie XGBoost
 xgb_dopasuj <- function(dane, cechy, cfg) {
   xgb.train(params = cfg$params, data = xgb.DMatrix(as.matrix(dane[, cechy]), label = dane$dep),
             nrounds = cfg$nrounds, verbose = 0)
 }
 
-# Prognoza z modelu XGBoost jako zwykły wektor liczb (xgboost 3.x zwraca
-# wektor ALTREP, którego dplyr nie umie grupować).
+# prognoza XGBoost
 xgb_przewidz <- function(model, dane, cechy) {
   as.numeric(predict(model, as.matrix(dane[, cechy, drop = FALSE])))
 }
 
-# Uczy XGBoost na danych uczących i prognozuje dane testowe (domyślnie
-# konfiguracja modelu prognostycznego).
+# XGBoost: uczenie + prognoza
 predykcja_xgb <- function(train, test, cechy, cfg = cfg_prognoza()) {
   xgb_przewidz(xgb_dopasuj(train, cechy, cfg), test, cechy)
 }
 
-# Losowe przeszukanie n konfiguracji XGBoost. Każdą uczymy na latach przed rokiem walidacji
-# (LATA_STROJENIA), liczbę drzew wybieramy z krzywej błędu walidacyjnego. Zwraca najlepszą konfigurację.
+# random search XGBoost
 xgb_random_search <- function(d, cechy, lata = LATA_STROJENIA, n = XGB_RS_N, seed = 2026,
                               plik = NULL) {
   set.seed(seed)
@@ -1211,7 +1058,6 @@ xgb_random_search <- function(d, cechy, lata = LATA_STROJENIA, n = XGB_RS_N, see
       r <- as.numeric(lg$valid_rmse)
       c(r, rep(NA_real_, XGB_RS_MAX_ROUNDS - length(r)))
     }, numeric(XGB_RS_MAX_ROUNDS))
-    # średnia z lat tylko tam, gdzie wszystkie lata mają krzywą (przed zatrzymaniem)
     sr <- rowMeans(krzywe)
     c(nrounds = which.min(sr), rmse_walidacja = min(sr, na.rm = TRUE))
   }, numeric(2)))
@@ -1223,14 +1069,11 @@ xgb_random_search <- function(d, cechy, lata = LATA_STROJENIA, n = XGB_RS_N, see
        siatka = siatka)
 }
 
-# Wybiera ustawienia XGBoost modelu prognostycznego spośród kilku wariantów na latach 2017-2018,
-# czyli przed pierwszym rokiem testowym.
+# strojenie XGBoost (2017-2018)
 strojenie_xgb_panel <- function(panel, coords = NULL) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- P$d
   cechy <- P$cechy
-  # Okno strojenia kończy się PRZED pierwszym rokiem walidacji kroczącej
-  # (2019), żeby wybór hiperparametrów nie widział lat testowych.
   train <- d %>% filter(rok <= 2016)
   valid <- d %>% filter(rok %in% 2017:2018)
   if (nrow(train) == 0 || nrow(valid) == 0) {
@@ -1278,8 +1121,7 @@ strojenie_xgb_panel <- function(panel, coords = NULL) {
   )
 }
 
-# Sprawdza przeuczenie XGBoost: porównuje błąd na danych uczących i testowych w walidacji kroczącej
-# oraz liczy metryki klasyfikacji spadku ludności.
+# przeuczenie XGBoost: train vs test
 walidacja_antyprzeuczeniowa_xgb <- function(panel, coords = NULL,
                                              lata_testowe = 2019:2024) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
@@ -1328,8 +1170,7 @@ walidacja_antyprzeuczeniowa_xgb <- function(panel, coords = NULL,
   list(foldy = foldy, podsumowanie = podsumowanie)
 }
 
-# Porównanie bazowe w walidacji kroczącej: XGBoost, FE, prognoza naiwna ("jak w poprzednim roku")
-# i XGBoost z lokalną korektą resztami sąsiadów.
+# porównanie bazowe: XGBoost, FE, naiwna
 ocena_modeli_panelowych <- function(panel, coords = NULL,
                                     lata_testowe = 2019:2024) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
@@ -1345,10 +1186,6 @@ ocena_modeli_panelowych <- function(panel, coords = NULL,
     p_fe <- predykcja_fe(train, test, cechy)
     p_xgb <- predykcja_xgb(train, test, cechy)
 
-    # Korekta lokalna: do prognozy dodajemy średnią resztę z ostatniego roku
-    # treningowego u 8 najbliższych powiatów (bez samego powiatu). Reszty są
-    # agregowane do poziomu powiatu, żeby indeksy sąsiadów odpowiadały
-    # wierszom tabeli reszt (wcześniej mieszano indeksy powiatów i obserwacji).
     p_hyb <- p_xgb
     if (!is.null(coords)) {
       ostatni_tr <- max(train$rok)
@@ -1400,16 +1237,12 @@ ocena_modeli_panelowych <- function(panel, coords = NULL,
   tabela
 }
 
-# Model determinantów (bez opóźnionej zmiennej zależnej) w dwóch wariantach:
-# XGBoost (nieliniowy) i elastic net (liniowy, ten sam typ co model prognozy).
-# Zwraca funkcję przewidującą na ramce danych z kolumnami `cechy`.
+# modele determinantów
 MODELE_DET <- c(xgb = "XGBoost determinantów (bez dep_lag)",
                 enet = "Elastic net determinantów (bez dep_lag)",
                 enet_progi = "Hybryda: elastic net + progi z ALE (XGBoost)")
 
-# Progi z ALE wyznaczane WYŁĄCZNIE na danych uczących: XGBoost determinantów
-# -> krzywe ALE -> model łamany. Zostają cechy wyraźnie nieliniowe
-# (R² liniowe < 0,9) o niepomijalnym efekcie (rozpiętość ALE > 0,5‰).
+# progi z krzywych ALE
 progi_ale <- function(train, cechy) {
   m <- xgb_dopasuj(train, cechy, cfg_det_add())
   X <- as.data.frame(train[, cechy])
@@ -1418,8 +1251,7 @@ progi_ale <- function(train, cechy) {
     filter(r2_liniowe < 0.9, zakres_efektu > 0.5)
 }
 
-# Cecha "łamana" (hinge): max(x - próg, 0); razem z x daje w modelu liniowym
-# inne nachylenie przed i po progu.
+# cechy łamane max(x - próg, 0)
 dodaj_progi <- function(D, progi) {
   for (i in seq_len(nrow(progi))) {
     v <- progi$cecha[i]
@@ -1429,8 +1261,7 @@ dodaj_progi <- function(D, progi) {
   D
 }
 
-# Dopasowuje model determinantów (bez opóźnionej zmiany ludności): XGBoost, elastic net albo
-# elastic net z progami ALE. Zwraca funkcję, która prognozuje dla nowych danych.
+# model determinantów: XGBoost / EN / hybryda
 dopasuj_det <- function(train, cechy, typ = c("xgb", "enet", "enet_progi")) {
   typ <- match.arg(typ)
   if (typ == "enet") {
@@ -1449,19 +1280,14 @@ dopasuj_det <- function(train, cechy, typ = c("xgb", "enet", "enet_progi")) {
   function(X) xgb_przewidz(m, X, cechy)
 }
 
-# Interakcje cech: nastrojony XGBoost determinantów (jeśli strojenie dałoby
-# drzewa o głębokości 1, czyli model addytywny, używamy głębokości 3)
-# i wartości interakcji SHAP;
-# wersje t-1 i t-2 cechy sumujemy w jedną grupę. Najsilniejsze pary (wybrane
-# tylko na latach uczących) dodajemy do hybrydy jako iloczyny wycentrowanych
-# cech i sprawdzamy w walidacji kroczącej, czy poprawiają prognozę.
+# konfiguracja XGBoost: interakcje
 xgb_cfg_interakcje <- function() {
   if (cfg_det()$params$max_depth >= 2) return(cfg_det())
   list(params = modifyList(cfg_det()$params, list(max_depth = 3, eta = 0.02,
          min_child_weight = 5, subsample = 0.8, colsample_bytree = 0.8)), nrounds = 350)
 }
 
-# Siła interakcji par cech z wartości interakcji SHAP w nastrojonym XGBoost (wersje t-1 i t-2 razem).
+# ranking interakcji (SHAP)
 ranking_interakcji <- function(train, cechy) {
   cfg <- xgb_cfg_interakcje()
   m <- xgb_dopasuj(train, cechy, cfg)
@@ -1471,7 +1297,7 @@ ranking_interakcji <- function(train, cechy) {
   wiersze <- list()
   for (i in seq_along(G)) for (j in seq_along(G)) if (i < j) {
     a <- which(g == G[i]); b <- which(g == G[j])
-    s <- apply(I[, a, b, drop = FALSE], 1, sum) * 2   # phi_ab + phi_ba
+    s <- apply(I[, a, b, drop = FALSE], 1, sum) * 2  # phi_ab + phi_ba
     wiersze[[length(wiersze) + 1]] <- data.frame(cecha_a = G[i], cecha_b = G[j], sila = mean(abs(s)))
   }
   glowne <- vapply(G, function(v) { a <- which(g == v); mean(abs(apply(I[, a, a, drop = FALSE], 1, sum))) }, 0)
@@ -1480,7 +1306,7 @@ ranking_interakcji <- function(train, cechy) {
   r
 }
 
-# Hybryda z progami ALE rozszerzona o K najsilniejszych interakcji (iloczyny wycentrowanych cech).
+# hybryda + interakcje
 dopasuj_enet_interakcje <- function(train, cechy, K = 3) {
   kol <- function(D, v) if (v %in% names(D)) v else paste0(v, "_lag1")
   pr <- progi_ale(train, cechy)
@@ -1502,7 +1328,7 @@ dopasuj_enet_interakcje <- function(train, cechy, K = 3) {
   f
 }
 
-# Czy dodanie interakcji do hybrydy poprawia prognozę: walidacja krocząca i test DM względem hybrydy.
+# ocena interakcji
 ocena_interakcji <- function(panel, coords = NULL, lata_testowe = 2019:2024, K = c(1, 3, 5)) {
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
   ranking <- ranking_interakcji(P$d, P$cechy)
@@ -1531,7 +1357,7 @@ ocena_interakcji <- function(panel, coords = NULL, lata_testowe = 2019:2024, K =
        pary_okna = wal$pary, roczne = W)
 }
 
-# Ocena modeli determinantów: walidacja krocząca + panelowe testy DM parami.
+# porównanie modeli determinantów
 ocena_xgb_determinantow <- function(panel, coords = NULL,
                                     lata_testowe = 2019:2024) {
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
@@ -1559,7 +1385,6 @@ ocena_xgb_determinantow <- function(panel, coords = NULL,
       .groups = "drop"
     ) %>%
     arrange(rmse_srednie)
-  # panelowy test Diebolda-Mariano: różnica kwadratów błędów A - B
   E <- wal$bledy %>% tidyr::pivot_wider(names_from = typ, values_from = e2)
   pary <- list(c("enet", "xgb"), c("enet_progi", "enet"), c("enet_progi", "xgb"))
   attr(tabela, "dm") <- bind_rows(lapply(pary, function(pr) {
@@ -1571,10 +1396,7 @@ ocena_xgb_determinantow <- function(panel, coords = NULL,
   tabela
 }
 
-# Porównanie ważności cech EN vs XGB (model determinantów).
-# Permutacja GRUPOWA: obie wersje opóźnienia cechy (t-1, t-2) permutowane
-# razem, bo są silnie skorelowane i model liniowy może dzielić między nie wagę.
-# Ważność = wzrost RMSE po permutacji, średnio po latach testowych 2019-2024.
+# ważność cech: EN vs XGBoost
 porownanie_waznosci_modeli <- function(panel, coords = NULL,
                                        lata_testowe = 2019:2024,
                                        n_permutacji = 5) {
@@ -1613,7 +1435,7 @@ porownanie_waznosci_modeli <- function(panel, coords = NULL,
   tab
 }
 
-# Permutation importance determinantów liczona bez opóźnionej zmiennej zależnej.
+# ważność permutacyjna XGBoost
 ocena_permutacyjna_determinantow <- function(panel, coords = NULL,
                                              lata_testowe = 2019:2024,
                                              n_permutacji = 3) {
@@ -1631,8 +1453,6 @@ ocena_permutacyjna_determinantow <- function(panel, coords = NULL,
         x_perm[, cecha] <- sample(x_perm[, cecha], replace = FALSE)
         rmse(test$dep, as.numeric(predict(model, x_perm))) - rmse_base
       }, numeric(1))
-      # kolumny *_peryferyjne pozostają puste (cała próba to peryferie);
-      # zostawione dla zgodności formatu plików wynikowych
       data.frame(rok = rok_test, model = "XGBoost determinantów (bez dep_lag)", cecha = cecha,
                  delta_rmse = mean(delty), delta_rmse_peryferyjne = NA_real_,
                  rmse_bazowe = rmse_base, rmse_bazowe_peryferyjne = NA_real_,
@@ -1653,7 +1473,7 @@ ocena_permutacyjna_determinantow <- function(panel, coords = NULL,
     structure(wyniki_roczne = surowe)
 }
 
-# Bootstrap lat testowych dla ważności permutacyjnej: przedziały ufności i p-wartości z korektą FDR.
+# bootstrap ważności cech
 bootstrap_istotnosci_importance <- function(importance_roczna,
                                             n_boot = 1000,
                                             seed = 20261024) {
@@ -1694,7 +1514,7 @@ bootstrap_istotnosci_importance <- function(importance_roczna,
     arrange(model, p_fdr, desc(delta_rmse_srednia))
 }
 
-# Dane XGBoost z przestrzennymi opóźnieniami: średnie cech k najbliższych sąsiadów z roku t-1.
+# dane XGBoost z lagami przestrzennymi
 przygotuj_dane_xgb_przestrzenny <- function(panel, coords, k = 8) {
   if (is.null(coords)) {
     stop("Przestrzenny XGBoost wymaga centroidow_powiatow.csv.")
@@ -1734,7 +1554,7 @@ przygotuj_dane_xgb_przestrzenny <- function(panel, coords, k = 8) {
   )
 }
 
-# Czy cechy sąsiadów poprawiają XGBoost: walidacja krocząca modelu bazowego i przestrzennego.
+# XGBoost bazowy vs przestrzenny
 ocena_xgb_przestrzennego <- function(panel, coords,
                                      lata_testowe = 2019:2024,
                                      k = 8) {
@@ -1795,8 +1615,7 @@ ocena_xgb_przestrzennego <- function(panel, coords,
   tabela
 }
 
-# Kwantyl 90% |błędu| XGBoost w walidacji kroczącej: szerokość przedziału
-# prognozy porównawczej XGBoost (poszerzana o sqrt(horyzontu)).
+# q90 błędu XGBoost
 q90_bledow_xgb <- function(panel, coords = NULL, lata_testowe = 2019:2024, poziom = 0.90) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- P$d
@@ -1805,7 +1624,7 @@ q90_bledow_xgb <- function(panel, coords = NULL, lata_testowe = 2019:2024, pozio
   unname(quantile(bledy$blad_abs, probs = poziom, na.rm = TRUE, type = 8))
 }
 
-# Statystyka Moran I z testem permutacyjnym (dwustronnym): czy wartości sąsiadów są do siebie podobne.
+# Moran I (test permutacyjny)
 moran_i <- function(z, W, n_permutacji = 199, seed = 1) {
   z <- as.numeric(z)
   ok <- is.finite(z)
@@ -1832,7 +1651,7 @@ moran_i <- function(z, W, n_permutacji = 199, seed = 1) {
   )
 }
 
-# Macierz wag k najbliższych sąsiadów, standaryzowana wierszami.
+# macierz k najbliższych sąsiadów
 macierz_knn <- function(coords, k = 8) {
   xy <- as.matrix(coords[, c("x", "y")])
   D <- as.matrix(dist(xy))
@@ -1845,7 +1664,7 @@ macierz_knn <- function(coords, k = 8) {
   W
 }
 
-# Moran I zmiany ludności i reszt XGBoost w każdym roku testowym: czy w błędach zostaje wzorzec przestrzenny.
+# autokorelacja reszt XGBoost
 ocena_autokorelacji_przestrzennej <- function(panel, coords = NULL,
                                                lata_testowe = 2019:2024,
                                                k = 8,
@@ -1893,14 +1712,12 @@ ocena_autokorelacji_przestrzennej <- function(panel, coords = NULL,
   bind_rows(wyniki)
 }
 
-# Panelowy XGBoost z jednym rokiem testowym (ostatnim) i wczesnym zatrzymaniem na roku walidacyjnym.
+# XGBoost: test na ostatnim roku
 uruchom_xgb_panel <- function(panel, coords = NULL) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- P$d
   cechy <- P$cechy
 
-  # Walidacja odpowiada rzeczywistemu zadaniu prognozowania: lata późniejsze
-  # nie mogą trafić do zbioru uczącego.
   train <- d$rok <= 2021
   valid <- d$rok %in% 2022:2023
   test  <- d$rok >= 2024
@@ -1924,8 +1741,6 @@ uruchom_xgb_panel <- function(panel, coords = NULL) {
   wynik$pred_xgb <- pred
   wynik$pred_persistence <- wynik$dep_lag1
 
-  # Uczciwy model odniesienia: liniowy model panelowy z efektami powiatów.
-  # Ma dokładnie te same opóźnione informacje co XGBoost i ten sam test czasowy.
   wynik$pred_fe <- predykcja_fe(d[train, ], d[test, ], cechy)
 
   peryferyjne <- !is.na(wynik$klasa) & wynik$klasa == "peryferyjne"
@@ -1961,7 +1776,7 @@ uruchom_xgb_panel <- function(panel, coords = NULL) {
   list(model = model, ocena = ocena, predykcje = wynik, q90 = q90)
 }
 
-# lokalne modele + SHAP dla obserwacji danego powiatu
+# GW-XGBoost: lokalne SHAP
 gwxgb_lokalne <- function(G, k) {
   bind_rows(lapply(seq_len(nrow(G$cent)), function(i) {
     m    <- dopasuj_lokalnie(G, i, k)
@@ -1975,8 +1790,7 @@ gwxgb_lokalne <- function(G, k) {
   }))
 }
 
-# Lokalne testy permutacyjne GW-XGBoost: dla każdego powiatu i cechy wzrost błędu po permutacji
-# cechy, p-wartość permutacyjna i korekta FDR.
+# GW-XGBoost: lokalne testy permutacyjne
 gwxgb_lokalne_permutacje <- function(G, k, n_permutacji = 99,
                                      seed = 20261024) {
   set.seed(seed)
@@ -2010,12 +1824,12 @@ gwxgb_lokalne_permutacje <- function(G, k, n_permutacji = 99,
     mutate(p_fdr = p.adjust(p_permutacyjne, method = "BH"))
 }
 
-# Random search XGBoost dla testu odporności (ta sama procedura co dla modelu determinantów).
+# random search XGBoost (test odporności)
 strojenie_xgb_losowe <- function(d, cechy) {
   xgb_random_search(d, cechy, plik = "strojenie_xgb_losowe.csv")
 }
 
-# Sieć neuronowa MLP (pakiet nnet) na standaryzowanych cechach; prognoza = średnia z kilku startów.
+# sieć neuronowa MLP
 mlp_dopasuj <- function(train, test, cechy, size, decay, n_startow = 5) {
   mu <- colMeans(train[, cechy]); sdv <- apply(train[, cechy], 2, sd)
   sdv[!is.finite(sdv) | sdv == 0] <- 1
@@ -2030,7 +1844,7 @@ mlp_dopasuj <- function(train, test, cechy, size, decay, n_startow = 5) {
   }))
 }
 
-# Losowe przeszukanie liczby neuronów i regularyzacji MLP na latach 2017-2018.
+# strojenie MLP
 strojenie_mlp <- function(d, cechy, n_konfiguracji = 20, seed = 2026) {
   set.seed(seed)
   siatka <- data.frame(size = sample(1:12, n_konfiguracji, replace = TRUE),
@@ -2044,7 +1858,7 @@ strojenie_mlp <- function(d, cechy, n_konfiguracji = 20, seed = 2026) {
   siatka[which.min(siatka$rmse_walidacja), ]
 }
 
-# Random Forest: random search (mtry, min.node.size, sample.fraction)
+# Random Forest
 rf_dopasuj <- function(train, test, cechy, cfg, n_drzew = 500) {
   m <- ranger::ranger(x = as.data.frame(train[, cechy]), y = train$dep,
                       num.trees = n_drzew, mtry = min(cfg$mtry, length(cechy)),
@@ -2054,7 +1868,7 @@ rf_dopasuj <- function(train, test, cechy, cfg, n_drzew = 500) {
   as.numeric(predict(m, as.data.frame(test[, cechy]))$predictions)
 }
 
-# Losowe przeszukanie ustawień Random Forest (mtry, min.node.size, sample.fraction) na latach 2017-2018.
+# strojenie Random Forest
 strojenie_rf <- function(d, cechy, n_konfiguracji = 20, seed = 2026) {
   set.seed(seed)
   p <- length(cechy)
@@ -2071,8 +1885,7 @@ strojenie_rf <- function(d, cechy, n_konfiguracji = 20, seed = 2026) {
   siatka[which.min(siatka$rmse_walidacja), ]
 }
 
-# Geographical RF: random search (liczba sąsiadów k, waga modelu lokalnego,
-# min.node.size lasów)
+# strojenie Geographical RF
 strojenie_grf <- function(d, cechy, n_konfiguracji = 10, seed = 2026) {
   set.seed(seed)
   siatka <- data.frame(
@@ -2090,8 +1903,7 @@ strojenie_grf <- function(d, cechy, n_konfiguracji = 10, seed = 2026) {
   siatka[which.min(siatka$rmse_walidacja), ]
 }
 
-# XGBoost "within" (hybryda FE): cel i cechy pomniejszone o średnie powiatu z lat uczących;
-# prognoza = średnia powiatu + przewidziane odchylenie.
+# XGBoost within (hybryda FE)
 xgb_within <- function(train, test, cechy, cfg) {
   zmienne <- setdiff(cechy, c("rok", "x", "y", "odl_stolica_km", "sr_dep_hist"))
   srednie <- train %>% group_by(kod_powiatu) %>%
@@ -2108,7 +1920,7 @@ xgb_within <- function(train, test, cechy, cfg) {
   te$m_dep + xgb_przewidz(xgb_dopasuj(tr, cechy_w, cfg), te, cechy_w)
 }
 
-# Geographical Random Forest: las lokalny na k najbliższych powiatach zmieszany z lasem globalnym.
+# Geographical Random Forest
 grf_predykcja <- function(train, test, cechy, k = 30, waga_lokalna = 0.5,
                           min_node_size = 5) {
   rf <- function(df, n) ranger::ranger(x = as.data.frame(df[, cechy]), y = df$dep,
@@ -2128,11 +1940,7 @@ grf_predykcja <- function(train, test, cechy, k = 30, waga_lokalna = 0.5,
   waga_lokalna * p_lok + (1 - waga_lokalna) * p_glob
 }
 
-# Odporność wyboru modelu prognozy. Lata testowe 2019-2024 posłużyły też do
-# wyboru modelu, więc jego błąd na tych latach jest lekko optymistyczny.
-# (1) wybór zagnieżdżony: w roku r wybieramy model o najniższym średnim RMSE
-#     z lat testowych < r i oceniamy go w roku r (błąd całej procedury);
-# (2) zbiór odłożony: wybór na latach 2019-2022, ocena na 2023-2024.
+# odporność wyboru modelu
 ocena_wyboru_modelu <- function(pred) {
   pred <- pred %>% mutate(kod_powiatu = as.character(kod_powiatu), e2 = (dep - pred)^2)
   roczne <- pred %>% group_by(model, rok) %>% summarise(rmse = sqrt(mean(e2)), .groups = "drop")
@@ -2172,15 +1980,13 @@ ocena_wyboru_modelu <- function(pred) {
   invisible(list(wybor = wybor, zagniezdzony = tab_z, holdout = holdout))
 }
 
-# Test odporności: 13 modeli w identycznej walidacji kroczącej 2019-2024, test DM względem FE
-# z korektą Holma, strojenie hiperparametrów przed okresem testowym i ocena odporności wyboru modelu.
+# test odporności: 13 modeli vs FE
 porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
                                  sdm = NULL) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- dodaj_sr_dep_hist(P$d, panel)
   cechy <- P$cechy
   cechy_sr <- c(cechy, "sr_dep_hist")
-  # cechy SDM (W·X, W·y z t-1, sąsiedztwo graniczne) - połączenie XGBoost i SDM
   cechy_w <- character(0)
   if (!is.null(sdm)) {
     cechy_w <- setdiff(names(sdm), c("kod_powiatu", "rok"))
@@ -2193,8 +1999,6 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
   message(sprintf("MLP: size = %d, decay = %g", cfg_mlp$size, cfg_mlp$decay))
   cfg_rf <- strojenie_rf(d, cechy_sr)
   cfg_grf <- strojenie_grf(d, cechy_sr)
-  # alpha elastic net wybrana w oknie strojenia (tylko do raportu; w każdym
-  # oknie walidacji alpha i lambda dobierane są na 2-3 ostatnich latach uczących)
   en_s <- enet_dopasuj(d %>% filter(rok <= max(LATA_STROJENIA)), cechy_sr)
   strojenie_tab <- data.frame(
     model = c("XGBoost dostrojony", "Random Forest", "Geographical Random Forest",
@@ -2218,10 +2022,7 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
     predykcja_xgb(train, test, cechy, cfg)
   }
   pred_rf <- function(train, test, cechy) rf_dopasuj(train, test, cechy, cfg_rf)
-  # alpha i lambda dobierane na 2-3 ostatnich latach uczących (bez mieszania lat)
   pred_enet <- function(train, test, cechy) enet_przewidz(enet_dopasuj(train, cechy), test)
-  # Hybryda: progi z ALE wyznaczane na modelu determinantów (XGBoost) WYŁĄCZNIE
-  # z lat uczących danego okna, dodane do elastic net jako cechy łamane.
   d_det <- przygotuj_dane_xgb_determinanty(panel, coords)
   pred_hybryda <- function(train, test, cechy, rok_test) {
     pr <- progi_ale(d_det$d %>% filter(rok < rok_test), d_det$cechy)
@@ -2272,8 +2073,6 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
       data.frame(dm_srednia_roznica = t$srednia_roznica, dm_p = t$p)
     }) %>% ungroup() %>%
     mutate(dm_p_holm = p.adjust(dm_p, method = "holm"))
-  # bezpośrednie porównanie hybrydy z czystym elastic net (bez korekty - jedno
-  # z góry zaplanowane porównanie)
   hyb <- pred %>% filter(model %in% c("Elastic net", "Hybryda: elastic net + progi z ALE")) %>%
     select(kod_powiatu, rok, dep, model, pred) %>%
     tidyr::pivot_wider(names_from = model, values_from = pred)
@@ -2300,12 +2099,7 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
   tabela
 }
 
-# ALE (Apley i Zhu 2020) zamiast PDP: przy skorelowanych cechach (np. udział
-# 65+ i gęstość) PDP uśrednia po nierealistycznych kombinacjach wartości.
-# Zmiana cechy przesuwa jednocześnie jej lag1 i lag2 (poziom zmiennej), żeby
-# efekt nie rozkładał się sztucznie między dwa opóźnienia.
-# Nieliniowość: R² dopasowania liniowego do krzywej ALE oraz model łamany
-# z jednym punktem załamania (próg) - nachylenie przed i po progu.
+# krzywa ALE
 ale_cecha <- function(model, X, zmienna, n_bins = 10) {
   v1 <- if (paste0(zmienna, "_lag1") %in% names(X)) paste0(zmienna, "_lag1") else zmienna
   v2 <- paste0(zmienna, "_lag2")
@@ -2333,7 +2127,7 @@ ale_cecha <- function(model, X, zmienna, n_bins = 10) {
   data.frame(cecha = zmienna, x = krawedzie, ale = ale, n_w_koszu = c(n, NA))
 }
 
-# Ocena kształtu krzywej ALE: R² prostej i model łamany z jednym progiem (gdzie zmienia się nachylenie).
+# ocena nieliniowości i progu
 ocena_nieliniowosci <- function(krzywa) {
   x <- krzywa$x; y <- krzywa$ale
   lin <- lm(y ~ x)
@@ -2354,7 +2148,7 @@ ocena_nieliniowosci <- function(krzywa) {
              row.names = NULL)
 }
 
-# Krzywe ALE wszystkich cech z addytywnego XGBoost determinantów, ich ocena i wykres.
+# nieliniowości (ALE)
 analiza_nieliniowosci <- function(panel, coords) {
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
   model <- xgb_dopasuj(P$d, P$cechy, cfg_det_add())
@@ -2385,14 +2179,7 @@ analiza_nieliniowosci <- function(panel, coords) {
   ocena
 }
 
-# Walidacja losowa zawyża jakość modelu, gdy obserwacje sąsiednich powiatów
-# i kolejnych lat są do siebie podobne. Porównujemy trzy schematy:
-#  - losowy (10 foldów po obserwacjach) - punkt odniesienia, optymistyczny,
-#  - przestrzenny blokowy: 10 zwartych regionów (k-means na centroidach),
-#    model nie widzi żadnej obserwacji z testowanego regionu,
-#  - przestrzenno-czasowy: uczenie na pozostałych regionach i latach < 2019,
-#    test na wyłączonym regionie w latach 2019-2024.
-# FE nie uczestniczy - nie może prognozować powiatów nieobecnych w uczeniu.
+# walidacja przestrzenno-czasowa
 walidacja_przestrzenna <- function(panel, coords, granice, n_blokow = 10) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- P$d; cechy <- P$cechy
@@ -2443,9 +2230,7 @@ walidacja_przestrzenna <- function(panel, coords, granice, n_blokow = 10) {
   wynik
 }
 
-# Etap 2: strojenie XGBoost przed okresem testowym. Ustawia konfiguracje
-# modelu prognostycznego, modelu determinantów (random search) i jego wersji
-# addytywnej (najlepsza konfiguracja z drzewami o głębokości 1, do progów ALE).
+# ETAP: strojenie XGBoost
 etap_strojenie_xgb <- function(dane) {
   strojenie <- strojenie_xgb_panel(dane$panel, coords = NULL)
   KONFIG_XGB$prognoza <- strojenie$config
@@ -2461,25 +2246,21 @@ etap_strojenie_xgb <- function(dane) {
   invisible(strojenie)
 }
 
-# GW-XGBoost: wybór pasma, lokalne ważności SHAP i lokalne testy permutacyjne.
+# ETAP: GW-XGBoost
 etap_gwxgb <- function(dane) {
   G <- przygotuj_gw(dane$panel, dane$coords)
   message(sprintf("GW-XGBoost: %d powiatów, %d obserwacji", nrow(G$cent), nrow(G$d)))
   cv <- wybierz_pasmo(G)
-  k_op <- with(cv[is.finite(cv$k), ], k[which.min(rmse_cv)])   # najlepsze skończone k
+  k_op <- with(cv[is.finite(cv$k), ], k[which.min(rmse_cv)])  # najlepsze skończone k
   loc <- gwxgb_lokalne(G, k_op)
   zapisz(loc, "gwxgb_lokalne_shap.csv")
-  # 99 permutacji: przy 19 minimalne p = 0,05, więc po korekcie FDR żaden test
-  # nie mógłby wyjść istotny niezależnie od danych.
   testy <- gwxgb_lokalne_permutacje(G, k_op, n_permutacji = 99)
   zapisz(testy, "gwxgb_lokalne_testy_permutacyjne.csv")
   wykresy_gw(loc, dane$granice)
   list(lokalne = loc, testy = testy, pasmo = k_op)
 }
 
-# Etap 4: uczenie maszynowe. Porównanie modeli w walidacji kroczącej 2019-2024,
-# model determinantów (ważność cech, progi, interakcje), diagnostyka
-# przestrzenna i test odporności 13 modeli. Zwraca wyniki potrzebne prognozie.
+# ETAP: uczenie maszynowe
 etap_ml <- function(dane) {
   panel <- dane$panel; coords <- dane$coords
   gw <- if (is.null(coords)) NULL else etap_gwxgb(dane)
@@ -2521,32 +2302,26 @@ etap_ml <- function(dane) {
     zapisz(przestrzenny, "porownanie_xgb_przestrzenny.csv")
     zapisz(attr(przestrzenny, "wyniki_roczne"), "porownanie_xgb_przestrzenny_lata.csv")
   }
-  # test odporności: inne modele ML vs FE (przed prognozą, bo wskazuje jej model)
   por_ml <- porownanie_modeli_ml(panel, coords, sdm = cechy_sdm(dane$panel_all, dane$granice))
   list(gw = gw, benchmark = benchmark, porownanie_ml = por_ml, q90_xgb = q90_xgb)
 }
 
-# Etap 10: nieliniowości (krzywe ALE z addytywnego XGBoost) i walidacja
-# przestrzenno-czasowa na blokach regionów.
+# ETAP: nieliniowości i walidacja przestrzenna
 etap_nieliniowosci_i_walidacja <- function(dane) {
   list(nieliniowosci = analiza_nieliniowosci(dane$panel, dane$coords),
        walidacja = walidacja_przestrzenna(dane$panel, dane$coords, dane$granice))
 }
 
 # 4. PROGNOZA ----------------------------------------------------------------
-#  Etapy 5, 8 i 11: prognoza. Elastic net (model główny) z doborem alpha i lambda w czasie,
-#  rekurencyjna prognoza do 2030 r. z przedziałami z kalibracji według horyzontu, analizy
-#  wrażliwości, ranking ryzyka, porównanie klas na 380 powiatach i typologia rozwoju.
 
-# Lata walidacyjne: ostatnie lata uczące, przed którymi są co najmniej
-# ENET_MIN_LAT_UCZACYCH lata danych (inaczej model nie miałby się na czym uczyć).
+# elastic net: lata walidacji
 enet_lata_walidacji <- function(lata) {
   lata <- sort(unique(lata))
   kandydaci <- tail(lata, ENET_LATA_WALIDACJI)
   kandydaci[vapply(kandydaci, function(v) sum(lata < v) >= ENET_MIN_LAT_UCZACYCH, logical(1))]
 }
 
-# Średni RMSE każdej lambdy (ze wspólnej siatki) na latach walidacyjnych, dla jednego alpha.
+# elastic net: RMSE siatki lambda
 enet_rmse_siatki <- function(X, y, rok, alpha, lata_wal) {
   siatka <- glmnet::glmnet(X, y, alpha = alpha)$lambda
   rmse <- sapply(lata_wal, function(v) {
@@ -2557,7 +2332,7 @@ enet_rmse_siatki <- function(X, y, rok, alpha, lata_wal) {
   list(lambda = siatka, rmse = rowMeans(matrix(rmse, nrow = length(siatka))))
 }
 
-# Dopasowuje elastic net z alpha i lambda wybranymi walidacją kroczącą.
+# elastic net: dopasowanie
 enet_dopasuj <- function(train, cechy) {
   X <- as.matrix(train[, cechy]); y <- train$dep
   lata_wal <- enet_lata_walidacji(train$rok)
@@ -2574,13 +2349,12 @@ enet_dopasuj <- function(train, cechy) {
   list(model = m, s = s, alpha = najlepszy$alpha, cechy = cechy, lata_walidacji = lata_wal)
 }
 
-# Prognoza z dopasowanego elastic net (dla wybranej lambdy).
+# elastic net: prognoza
 enet_przewidz <- function(fit, dane) {
   as.numeric(predict(fit$model, as.matrix(dane[, fit$cechy]), s = fit$s))
 }
 
-# Dodaje średnią zmianę ludności powiatu z lat wcześniejszych (od ROK_OD_SR_DEP), bez wycieku
-# informacji z roku prognozowanego. Wiersze bez historii są pomijane.
+# średnia historyczna dep
 dodaj_sr_dep_hist <- function(d, panel) {
   hist <- panel %>% filter(rok >= ROK_OD_SR_DEP) %>%
     arrange(kod_powiatu, rok) %>% group_by(kod_powiatu) %>%
@@ -2591,9 +2365,7 @@ dodaj_sr_dep_hist <- function(d, panel) {
     filter(is.finite(sr_dep_hist))
 }
 
-# Kalibracja przedziałów prognozy według horyzontu: prognozę elastic net uruchamiamy "wstecz"
-# z lat startu (dane tylko do roku startu) i porównujemy z rzeczywistością po 1..horyzont_max latach.
-# Przedział = 90. percentyl |błędu| dla horyzontu, wymuszony jako niemalejący (cummax).
+# kalibracja przedziałów wg horyzontu
 kalibracja_horyzontow_prognozy <- function(panel, coords, lata_startu = LATA_STARTU_KALIBRACJI,
                                            horyzont_max = 6, poziom = 0.90) {
   rok_ostatni <- max(panel$rok)
@@ -2614,10 +2386,7 @@ kalibracja_horyzontow_prognozy <- function(panel, coords, lata_startu = LATA_STA
   list(kwantyle = kwantyle, bledy = bledy)
 }
 
-# Elastic net bez cechy `rok`: liniowy trend czasu w prognozie rekurencyjnej
-# przedłuża się mechanicznie na lata 2025-2030. Porównujemy prognozę i błąd
-# walidacji kroczącej 2019-2024 modelu z cechą `rok` i bez niej. Model główny
-# się nie zmienia; to analiza wrażliwości.
+# wrażliwość: bez cechy rok
 porownaj_prognoze_bez_roku <- function(panel, coords, prognoza_z_rokiem, q90,
                                        lata_testowe = 2019:2024) {
   prognoza_bez <- prognoza_do_2030(panel, coords, q90 = q90, model_typ = "enet",
@@ -2644,10 +2413,7 @@ porownaj_prognoze_bez_roku <- function(panel, coords, prognoza_z_rokiem, q90,
   wynik
 }
 
-# Wariant kontrolny prognozy: predyktory zamrożone na poziomie ostatniego roku
-# zamiast trendu z 3 lat. Zapisuje porównanie obu wariantów (średnia zmiana,
-# zakres, zgodność rankingów), żeby pokazać, ile prognozy wynika z założenia
-# o dalszym trendzie cech.
+# wrażliwość: stałe predyktory
 porownaj_sciezki_predyktorow <- function(panel, coords, prognoza_trend, q90) {
   prognoza_stale <- prognoza_do_2030(panel, coords, q90 = q90, model_typ = "enet",
                                      sciezka_predyktorow = "stale")$prognoza
@@ -2667,13 +2433,7 @@ porownaj_sciezki_predyktorow <- function(panel, coords, prognoza_trend, q90) {
   wynik
 }
 
-# Prognoza rekurencyjna 2025-2030 dla modelu "enet" (główna) lub "xgb"
-# (porównawcza). Ścieżki predyktorów (sciezka_predyktorow): "trend" = trend
-# z ostatnich 3 lat w granicach zakresu obserwowanego, "stale" = poziom
-# z ostatniego roku danych przez cały horyzont (wariant kontrolny). Średnia historyczna powiatu jest aktualizowana
-# o kolejne prognozy. Przedział 90%: q90 może być wektorem kwantyli |błędu|
-# dla horyzontów 1, 2, ... (kalibracja_horyzontow_prognozy, prognoza główna)
-# albo jedną liczbą poszerzaną o sqrt(horyzontu) (prognozy porównawcze).
+# prognoza rekurencyjna do 2030
 prognoza_do_2030 <- function(panel, coords = NULL, rok_koncowy = 2030,
                              q90 = NA_real_, model_typ = c("enet", "xgb"),
                              sciezka_predyktorow = c("trend", "stale"),
@@ -2761,7 +2521,7 @@ prognoza_do_2030 <- function(panel, coords = NULL, rok_koncowy = 2030,
   list(prognoza = bind_rows(wyniki), model = fit, model_typ = model_typ)
 }
 
-# Ranking powiatów według skumulowanej prognozowanej zmiany ludności 2025-2030 (najszybszy ubytek = 1).
+# ranking ryzyka
 ranking_ryzyka_depopulacji <- function(prognoza) {
   wymagane <- c(
     "kod_powiatu", "klasa", "rok",
@@ -2777,9 +2537,6 @@ ranking_ryzyka_depopulacji <- function(prognoza) {
     stop("Brak prognoz do utworzenia rankingu ryzyka.")
   }
 
-  # Ranking według skumulowanej zmiany ludności 2025-2030 (w % ludności 2024).
-  # Sortowanie po dolnej granicy przedziału nic nie wnosiło - szerokość
-  # przedziału jest taka sama dla wszystkich powiatów.
   prognoza %>%
     group_by(kod_powiatu, klasa) %>%
     summarise(
@@ -2800,10 +2557,8 @@ ranking_ryzyka_depopulacji <- function(prognoza) {
     mutate(ranking_ryzyka = row_number())
 }
 
-# Powtarza kluczowe kroki na wszystkich 380 powiatach: trajektorie klas, FE osobno dla klas,
-# walidację kroczącą i prognozę do 2030 z modelu o najniższym błędzie.
+# porównanie klas (380 powiatów)
 porownanie_klas <- function(panel_all, coords, granice) {
-  # (a) trajektorie depopulacji
   trend <- panel_all %>%
     group_by(rok, klasa) %>%
     summarise(mediana_dep = median(dep, na.rm = TRUE),
@@ -2819,8 +2574,6 @@ porownanie_klas <- function(panel_all, coords, granice) {
     theme_minimal(base_size = 11) + theme(legend.position = "bottom")
   ggsave(file.path(OUT, "rys_klasy_trend.png"), p, width = 9, height = 4.8, dpi = 150)
 
-  # (b) panel FE osobno dla każdej klasy; standaryzacja na wspólnej próbie,
-  # więc współczynniki są porównywalne między klasami
   m <- przygotuj_macierz(panel_all)
   m$d$klasa <- panel_all$klasa[match(m$d$kod_powiatu, panel_all$kod_powiatu)]
   rhs <- paste(m$zpreds, collapse = " + ")
@@ -2834,7 +2587,6 @@ porownanie_klas <- function(panel_all, coords, granice) {
   }))
   zapisz(fe_klasy, "klasy_fe_wspolczynniki.csv")
 
-  # (c) walidacja krocząca na pełnym panelu, błąd raportowany wg klas
   P <- przygotuj_dane_xgb_panel(panel_all, coords)
   d_k <- dodaj_sr_dep_hist(P$d, panel_all)
   cechy_en <- c(P$cechy, "sr_dep_hist")
@@ -2857,8 +2609,6 @@ porownanie_klas <- function(panel_all, coords, granice) {
     arrange(klasa, rmse)
   zapisz(ocena, "klasy_ocena_modeli.csv")
 
-  # (d) prognoza 2025-2030 dla wszystkich powiatów (model uczony na całości).
-  # Model wybierany według łącznego RMSE na pełnym panelu: XGBoost vs elastic net.
   rmse_xgb <- rmse(bledy$dep, bledy$XGBoost)
   rmse_en <- rmse(bledy$dep, bledy$`Elastic net`)
   typ_all <- if (rmse_en <= rmse_xgb) "enet" else "xgb"
@@ -2900,15 +2650,7 @@ porownanie_klas <- function(panel_all, coords, granice) {
        prognoza = rank_all)
 }
 
-# Dwa wymiary:
-#  - demograficzny: prognozowana skumulowana zmiana ludności 2025-2030
-#    (XGBoost na pełnym panelu); "szybka depopulacja" = poniżej mediany kraju,
-#  - gospodarczy: trend RELATYWNEJ pozycji powiatu 2014-2024 - średnie
-#    nachylenie z-score'ów (liczonych w każdym roku względem wszystkich
-#    powiatów) płac względem kraju, dochodów własnych pc, firm na 1000
-#    mieszk. i bezrobocia (ze znakiem minus). >0 = powiat dogania resztę kraju.
-# Wymiar gospodarczy opiera się na obserwowanej trajektorii, a nie na prognozie:
-# zmienne nominalne (dochody) rosną w czasie, a drzewa nie ekstrapolują trendu.
+# typologia rozwoju
 typologia_rozwoju <- function(panel_all, prognoza_all, granice) {
   z <- function(v) (v - mean(v, na.rm = TRUE)) / sd(v, na.rm = TRUE)
   rel <- panel_all %>%
@@ -2964,8 +2706,7 @@ typologia_rozwoju <- function(panel_all, prognoza_all, granice) {
   list(typ = typ, tab = tab)
 }
 
-# Porównuje prognozę główną (elastic net) z porównawczą (XGBoost): średnia
-# zmiana, zakres, najniższa prognoza roczna i zgodność rankingów.
+# prognoza: elastic net vs XGBoost
 porownaj_prognozy_modeli <- function(prognoza, prognoza_xgb, q90_enet, q90_xgb) {
   rk_en <- ranking_ryzyka_depopulacji(prognoza)
   rk_xg <- ranking_ryzyka_depopulacji(prognoza_xgb)
@@ -2985,13 +2726,10 @@ porownaj_prognozy_modeli <- function(prognoza, prognoza_xgb, q90_enet, q90_xgb) 
     wspolne_w_top20 = sum(zg$r_en <= 20 & zg$r_xg <= 20))
 }
 
-# Etap 5: prognoza do 2030 r. Elastic net (model główny, najniższy średni błąd
-# w teście odporności) z przedziałami z kalibracji według horyzontu, prognoza
-# porównawcza XGBoost, ranking ryzyka i analizy wrażliwości.
+# ETAP: prognoza
 etap_prognoza <- function(dane, ml) {
   panel <- dane$panel; coords <- dane$coords
   pred_ml <- attr(ml$porownanie_ml, "predykcje")
-  # q90 |błędu| elastic net w walidacji kroczącej 2019-2024 (do porównania modeli)
   q90_enet <- unname(quantile(
     abs(pred_ml$dep - pred_ml$pred)[pred_ml$model == "Elastic net"], 0.9, type = 8))
   kal <- kalibracja_horyzontow_prognozy(panel, coords)
@@ -3014,28 +2752,19 @@ etap_prognoza <- function(dane, ml) {
   list(prognoza = prognoza, ranking = ranking)
 }
 
-# Etap 8: porównanie rdzenia, półperyferii i peryferii na wszystkich 380
-# powiatach (trajektorie, FE według klas, walidacja, prognoza).
+# ETAP: porównanie klas
 etap_porownanie_klas <- function(dane) {
   porownanie_klas(dane$panel_all, dane$coords, dane$granice)
 }
 
-# Etap 11: typologia trajektorii rozwoju (depopulacja × trend gospodarczy).
+# ETAP: typologia
 etap_typologia <- function(dane, klasy) {
   typologia_rozwoju(dane$panel_all, klasy$prognoza, dane$granice)
 }
 
 # 5. SCENARIUSZE -------------------------------------------------------------
-#  Etap 6: scenariusze interwencji na modelu determinantów (hybryda elastic net + progi ALE),
-#  kontrola odporności w XGBoost i czystym elastic net, istotność z bootstrapu blokowego.
 
-# Scenariusze interwencji (polityka regionalna).
-# Liczone na MODELU DETERMINANTÓW (bez dep_lag): model prognostyczny opiera się
-# niemal wyłącznie na bezwładności dep_lag, więc zmiana cech strukturalnych
-# prawie nie zmienia jego prognozy (sprawdzone: efekty ~0).
-# Interwencja = trwała zmiana poziomu cechy w latach 2023-2024 (lag1 i lag2);
-# efekt = różnica prognozowanej zmiany ludności w 2025 r. [promile/rok].
-# To symulacja na modelu predykcyjnym, NIE oszacowanie efektu przyczynowego.
+# scenariusze
 SCENARIUSZE <- list(
   `lekarze +20%` = function(df) mutate(df, lekarze_10tys = lekarze_10tys * 1.2),
   `bezrobocie -2 pp` = function(df) mutate(df, bezrobocie_rejestrowane =
@@ -3044,9 +2773,6 @@ SCENARIUSZE <- list(
                                              udzial_wyd_inwest + 0.05),
   `kanalizacja +10 pp` = function(df) mutate(df, kanalizacja_pct =
                                                pmin(kanalizacja_pct + 10, 100)),
-  # dostępność transportowa: odległość od miasta wojewódzkiego jest jedyną
-  # miarą dostępności w danych; -20% to przybliżenie skrócenia czasu dojazdu
-  # (np. nowa droga ekspresowa / szybsze połączenie kolejowe)
   `dostępność: odległość −20%` = function(df) {
     if ("odl_stolica_km" %in% names(df)) df$odl_stolica_km <- df$odl_stolica_km * 0.8
     df
@@ -3062,8 +2788,7 @@ SCENARIUSZE <- list(
   }
 )
 
-# Scenariusze interwencji: trwała zmiana poziomu cechy w latach 2023-2024 i różnica prognozy
-# na 2025 r. w modelu determinantów. Zwraca podsumowanie, efekty w powiatach i dane symulatora.
+# scenariusze interwencji
 analiza_scenariuszy <- function(panel, coords, typ = c("enet_progi", "xgb", "enet")) {
   typ <- match.arg(typ)
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
@@ -3081,7 +2806,6 @@ analiza_scenariuszy <- function(panel, coords, typ = c("enet_progi", "xgb", "ene
     range(panel[[nm]], na.rm = TRUE))
   predykcja <- function(s_t, s_t1) {
     X <- data.frame(rok = rok_ostatni + 1, x = stan_t$x, y = stan_t$y)
-    # cechy statyczne ze stanu po scenariuszu (np. odległość w scenariuszu dostępności)
     for (nm in cechy_statyczne(s_t)) X[[nm]] <- s_t[[nm]]
     for (nm in preds) {
       X[[paste0(nm, "_lag1")]] <- pmin(pmax(s_t[[nm]], zakres[[nm]][1]), zakres[[nm]][2])
@@ -3108,8 +2832,6 @@ analiza_scenariuszy <- function(panel, coords, typ = c("enet_progi", "xgb", "ene
       .groups = "drop"
     ) %>%
     arrange(desc(sredni_efekt_1000_rocznie))
-  # Eksport do interaktywnego symulatora w raporcie (tylko model liniowy:
-  # prognozę można wtedy policzyć w przeglądarce dokładnie tak jak w R).
   symulator <- NULL
   if (typ == "enet_progi") {
     fit <- attr(przewidz, "fit")
@@ -3128,12 +2850,7 @@ analiza_scenariuszy <- function(panel, coords, typ = c("enet_progi", "xgb", "ene
   list(per_powiat = per_powiat, podsumowanie = podsumowanie, symulator = symulator)
 }
 
-# Istotność dźwigni w elastic net: glmnet nie daje p-wartości (kara ściąga
-# współczynniki do zera), więc stosujemy bootstrap blokowy po powiatach:
-# losujemy powiaty ze zwracaniem (z całą historią), dopasowujemy hybrydę od
-# nowa (z doborem alfa/lambda) i liczymy efekt scenariusza na tych samych
-# danych z 2024 r. Progi z ALE są ustalone z pełnej próby (wariant szybki);
-# wariant z progami szacowanymi w każdej replikacji: progi_stale = FALSE.
+# scenariusze dodatkowe
 SCENARIUSZE_DODATKOWE <- list(
   `płace +10 pp` = function(df) mutate(df, wage_rel = wage_rel + 10),
   `firmy +30%` = function(df) mutate(df, podmioty_1000 = podmioty_1000 * 1.3),
@@ -3145,8 +2862,7 @@ SCENARIUSZE_DODATKOWE <- list(
     kanalizacja_pct = pmin(kanalizacja_pct + 10, 100))
 )
 
-# Istotność efektów scenariuszy: bootstrap blokowy po powiatach (każdy z całą historią), model
-# dopasowywany od nowa w każdej replikacji, p = podwojony odsetek efektów o przeciwnym znaku.
+# bootstrap scenariuszy
 bootstrap_scenariuszy <- function(panel, coords, B = 500, progi_stale = TRUE, seed = 1) {
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
   preds <- names(PREDYKTORY_PANEL)
@@ -3203,9 +2919,7 @@ bootstrap_scenariuszy <- function(panel, coords, B = 500, progi_stale = TRUE, se
   list(efekty = efekty_tab, wspolczynniki = wsp_tab, B = B, progi_stale = progi_stale)
 }
 
-# Etap 6: scenariusze interwencji na modelu hybrydowym (elastic net z progami
-# ALE), kontrola odporności w XGBoost i czystym elastic net, istotność efektów
-# z bootstrapu blokowego po powiatach oraz dane symulatora do raportu.
+# ETAP: scenariusze
 etap_scenariusze <- function(dane) {
   panel <- dane$panel; coords <- dane$coords
   scen <- analiza_scenariuszy(panel, coords, "enet_progi")
@@ -3227,8 +2941,8 @@ etap_scenariusze <- function(dane) {
 }
 
 # 6. MAPY I WYKRESY ----------------------------------------------------------
-#  Etap 7 i rysunki pomocnicze: wykresy PNG i mapy statyczne (m.in. do plakatu).
 
+# wykres: trend depopulacji
 wykres_trendu <- function(df) {
   tr <- df %>%
     group_by(rok) %>%
@@ -3236,7 +2950,6 @@ wykres_trendu <- function(df) {
               mediana = median(zmiana_ludnosci_1000, na.rm = TRUE),
               .groups = "drop")
 
-  # druga oś: liniowe przeskalowanie mediany na zakres 0-100
   lo <- min(tr$mediana); rng <- diff(range(tr$mediana))
   to100   <- function(m) (m - lo) / rng * 100
   from100 <- function(p) p / 100 * rng + lo
@@ -3258,7 +2971,7 @@ wykres_trendu <- function(df) {
          width = 9, height = 4.5, dpi = 130)
 }
 
-# Wykres udziału cech w ważności: elastic net vs XGBoost.
+# wykres: ważność EN vs XGBoost
 wykres_waznosci_porownanie <- function(tab) {
   dane <- tab %>%
     transmute(cecha = etykieta(cecha), `XGBoost` = udzial_xgb,
@@ -3278,7 +2991,7 @@ wykres_waznosci_porownanie <- function(tab) {
   ggsave(file.path(OUT, "rys_waznosc_enet_vs_xgb.png"), g, width = 8, height = 5, dpi = 150)
 }
 
-# Wykres ważności permutacyjnej XGBoost determinantów z rozrzutem między latami.
+# wykres: ważność XGBoost
 wykres_waznosci_xgb <- function(importance) {
   dane <- importance %>%
     filter(!cecha %in% c("rok", "x", "y")) %>%
@@ -3331,7 +3044,7 @@ wykres_waznosci_xgb <- function(importance) {
   invisible(p)
 }
 
-# Wykres n powiatów o największym prognozowanym ubytku ludności.
+# wykres: top ryzyka
 wykres_top_ryzyka <- function(ranking, n = 20) {
   top <- ranking %>%
     slice_head(n = n) %>%
@@ -3359,14 +3072,13 @@ wykres_top_ryzyka <- function(ranking, n = 20) {
   invisible(p)
 }
 
-# Mapy PNG: klasy peryferyjności, prognoza zmiany ludności 2025-2030 i efekt pakietu interwencji.
+# mapy PNG
 mapy_statyczne <- function(granice, klasy, ranking, scen) {
   motyw <- theme_void(base_size = 11) +
     theme(legend.position = "right",
           plot.title = element_text(face = "bold"),
           plot.background = element_rect(fill = "white", colour = NA))
 
-  # (1) klasy peryferyjności - wszystkie 380 powiatów
   g1 <- merge(granice, klasy, by = "kod_powiatu", all.x = TRUE)
   p1 <- ggplot(g1) +
     geom_sf(aes(fill = klasa), colour = "white", linewidth = 0.1) +
@@ -3383,7 +3095,6 @@ mapy_statyczne <- function(granice, klasy, ranking, scen) {
   ggsave(file.path(OUT, "mapa_klasy_peryferyjnosci.png"), p1,
          width = 8, height = 6.5, dpi = 200)
 
-  # (2) prognoza: skumulowana zmiana ludności 2025-2030
   g2 <- merge(granice, ranking %>% select(kod_powiatu,
                                           skumulowana_zmiana_2025_2030_pct),
               by = "kod_powiatu", all.x = TRUE)
@@ -3399,7 +3110,6 @@ mapy_statyczne <- function(granice, klasy, ranking, scen) {
   ggsave(file.path(OUT, "mapa_prognoza_2030.png"), p2,
          width = 8, height = 6.5, dpi = 200)
 
-  # (3) scenariusz łączny: różnica względem prognozy bazowej
   if (!is.null(scen)) {
     g3 <- merge(granice,
                 scen$per_powiat %>% filter(scenariusz == "pakiet łączny") %>%
@@ -3419,7 +3129,7 @@ mapy_statyczne <- function(granice, klasy, ranking, scen) {
   }
 }
 
-# Czytelna nazwa cechy do wykresów (np. "udział 65+" zamiast udzial_65_plus).
+# etykiety cech
 etykieta <- function(x) {
   lab <- c(PREDYKTORY, PREDYKTORY_DEMOGRAFICZNE,
            miasto = "miasto na prawach pow.", rok = "rok (trend)",
@@ -3427,7 +3137,7 @@ etykieta <- function(x) {
   unname(lab[x])
 }
 
-# Mapy GW-XGBoost na granicach powiatów (szare = poza próbą peryferyjną).
+# wykresy GW-XGBoost
 wykresy_gw <- function(loc, granice) {
   loc <- loc %>% mutate(cecha_et = etykieta(cecha))
   tlo <- granice[, "geometry"]
@@ -3435,7 +3145,6 @@ wykresy_gw <- function(loc, granice) {
     theme(plot.title = element_text(face = "bold", margin = margin(b = 12)),
           plot.background = element_rect(fill = "white", colour = NA))
 
-  # (1) lokalna ważność każdej cechy (bez trendu rocznego)
   g1 <- merge(granice, loc %>% filter(cecha != "rok") %>%
                 select(kod_powiatu = kod, cecha_et, mean_abs_shap),
               by = "kod_powiatu")
@@ -3449,7 +3158,6 @@ wykresy_gw <- function(loc, granice) {
     motyw
   ggsave(file.path(OUT, "rys_gwxgb_waznosc.png"), p1, width = 12, height = 9, dpi = 150)
 
-  # (2) dominujący czynnik oraz (3) najważniejszy czynnik poza starzeniem
   mapa_dominanty <- function(dane, tytul, plik) {
     dom <- dane %>% group_by(kod) %>%
       slice_max(mean_abs_shap, n = 1, with_ties = FALSE) %>% ungroup()
@@ -3470,8 +3178,7 @@ wykresy_gw <- function(loc, granice) {
                  "rys_gwxgb_dominanta_bez65.png")
 }
 
-# Wykresy i tabela artefaktów zmian granic: ile obserwacji poprawiono w każdym roku
-# i jak zmienił się rozkład zmiany ludności po poprawce.
+# wykresy artefaktów granic
 wykresy_artefaktow <- function(df) {
   wymagane <- c("rok", "dep_surowe", "dep", "zmiana_granic")
   brakujace <- setdiff(wymagane, names(df))
@@ -3533,17 +3240,14 @@ wykresy_artefaktow <- function(df) {
   zapisz(trend %>% distinct(rok, n_artefaktow), "artefakty_rocznie.csv")
 }
 
-# Etap 7: statyczne mapy klas, prognozy i scenariusza pakietowego (PNG).
+# ETAP: mapy
 etap_mapy <- function(dane, prognoza, scenariusze) {
   mapy_statyczne(dane$granice, dane$klasy, prognoza$ranking, scenariusze)
 }
 
 # 7. URUCHOMIENIE -----------------------------------------------------------
 
-# Cała analiza: etapy po kolei. Każdy etap dostaje wyniki poprzednich i zwraca
-# swoje, więc da się go też uruchomić osobno (np. dane <- etap_dane()).
-# W RStudio wszystkie wyniki trafiają na koniec do panelu Environment,
-# także wtedy, gdy analiza przerwie się błędem w połowie.
+# cała analiza
 main <- function() {
   if (interactive()) {
     on.exit({
@@ -3552,9 +3256,6 @@ main <- function() {
       message("Zapisano ", length(zmienne), " zmiennych w środowisku globalnym.")
     }, add = TRUE)
   }
-  # Powtarzalność: funkcje losowe ustawiają własne ziarna, a XGBoost i ranger
-  # dostają seed w parametrach. Na innym procesorze lub innej wersji xgboost
-  # wyniki drzew mogą się minimalnie różnić (inne zaokrąglenia).
   set.seed(2026)
   dane <- etap_dane()
   etap_strojenie_xgb(dane)

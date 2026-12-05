@@ -75,7 +75,8 @@ Rscript analiza_peryferyjnosc.R
 Rscript -e "rmarkdown::render('RAPORT_ANALIZA_PERYFERYJNOSC.Rmd')"
 ```
 
-W RStudio wystarczy otworzyć `analiza_peryferyjnosc.R` i kliknąć **Source** (albo Command+A, Command+Enter). Po zakończeniu
+W RStudio otwórz projekt plikiem `depopulacja-peryferii-gis-ml.Rproj` (wtedy folder roboczy jest ustawiony
+poprawnie), potem `analiza_peryferyjnosc.R` i kliknij **Source** (albo Command+A, Command+Enter). Po zakończeniu
 wszystkie wyniki pośrednie są dostępne w panelu Environment.
 
 Pełny przebieg trwa od ok. 20 minut (Rscript) do ok. 50 minut (RStudio), zależnie od komputera: najdłużej

@@ -1,5 +1,4 @@
-# Uruchamia szybką część i sprawdza, czy obiekty są identyczne z wzorcowymi
-# (testy/wyniki_wzorcowe.rds). Uruchomienie: Rscript testy/porownaj_z_wzorcem.R
+# porównanie z wzorcem: Rscript testy/porownaj_z_wzorcem.R
 source("testy/wczytaj_funkcje.R")
 nowe <- szybka_czesc()
 wzorzec <- readRDS("testy/wyniki_wzorcowe.rds")

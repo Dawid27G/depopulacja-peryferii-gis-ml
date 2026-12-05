@@ -1,8 +1,4 @@
-# Szybka część analizy (ok. 1 min): wczytanie i czyszczenie danych, klasyfikacja
-# peryferyjności, macierz regresji i modele pooled OLS / FE. Zwraca kluczowe
-# obiekty, które po przepisaniu kodu muszą wyjść identyczne (testy/porownaj_z_wzorcem.R).
-# Wymaga wcześniej wczytanych funkcji analizy; pliki pomocnicze zapisuje do
-# katalogu tymczasowego, a nie do outputs/.
+# szybka część analizy (dane, klasyfikacja, OLS/FE) do porównania z wzorcem
 szybka_czesc <- function() {
   OUT <<- file.path(tempdir(), "wzorzec_out")
   dir.create(OUT, showWarnings = FALSE)

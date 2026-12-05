@@ -1,6 +1,6 @@
 # Pakiety R użyte w projekcie (R 4.6.0)
 # Instalacja:
-# install.packages(c("dplyr", "fixest", "ggplot2", "glmnet", "htmltools", "htmlwidgets", "jsonlite", "knitr", "leaflet", "nnet", "plm", "plotly", "ranger", "readxl", "rmarkdown", "rstudioapi", "sf", "spatialreg", "spdep", "splm", "tidyr", "xgboost"))
+# install.packages(c("dplyr", "fixest", "ggplot2", "glmnet", "htmltools", "htmlwidgets", "jsonlite", "knitr", "leaflet", "nnet", "plm", "plotly", "ranger", "readxl", "rmarkdown", "sf", "spatialreg", "spdep", "splm", "tidyr", "xgboost"))
 
 dplyr          1.2.1
 fixest         0.14.2
@@ -17,7 +17,6 @@ plotly         4.12.1
 ranger         0.18.0
 readxl         1.6.0
 rmarkdown      2.31
-rstudioapi     0.19.0
 sf             1.1.1
 spatialreg     1.4.3
 spdep          1.4.2
