@@ -1,3 +1,8 @@
+# =============================================================================
+#  Etap 6: scenariusze interwencji na modelu determinantów (hybryda elastic net + progi ALE),
+#  kontrola odporności w XGBoost i czystym elastic net, istotność z bootstrapu blokowego.
+# =============================================================================
+
 # Scenariusze interwencji (polityka regionalna).
 # Liczone na MODELU DETERMINANTÓW (bez dep_lag): model prognostyczny opiera się
 # niemal wyłącznie na bezwładności dep_lag, więc zmiana cech strukturalnych
@@ -31,6 +36,8 @@ SCENARIUSZE <- list(
   }
 )
 
+# Scenariusze interwencji: trwała zmiana poziomu cechy w latach 2023-2024 i różnica prognozy
+# na 2025 r. w modelu determinantów. Zwraca podsumowanie, efekty w powiatach i dane symulatora.
 analiza_scenariuszy <- function(panel, coords, typ = c("enet_progi", "xgb", "enet")) {
   typ <- match.arg(typ)
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
@@ -112,6 +119,8 @@ SCENARIUSZE_DODATKOWE <- list(
     kanalizacja_pct = pmin(kanalizacja_pct + 10, 100))
 )
 
+# Istotność efektów scenariuszy: bootstrap blokowy po powiatach (każdy z całą historią), model
+# dopasowywany od nowa w każdej replikacji, p = podwojony odsetek efektów o przeciwnym znaku.
 bootstrap_scenariuszy <- function(panel, coords, B = 500, progi_stale = TRUE, seed = 1) {
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
   preds <- names(PREDYKTORY_PANEL)

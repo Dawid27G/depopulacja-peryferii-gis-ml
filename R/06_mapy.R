@@ -1,6 +1,7 @@
-# ---------------------------------------------------------------------------
-# 5. WYKRES TRENDU
-# ---------------------------------------------------------------------------
+# =============================================================================
+#  Etap 7 i rysunki pomocnicze: wykresy PNG i mapy statyczne (m.in. do plakatu).
+# =============================================================================
+
 wykres_trendu <- function(df) {
   tr <- df %>%
     group_by(rok) %>%
@@ -30,6 +31,7 @@ wykres_trendu <- function(df) {
          width = 9, height = 4.5, dpi = 130)
 }
 
+# Wykres udziału cech w ważności: elastic net vs XGBoost.
 wykres_waznosci_porownanie <- function(tab) {
   dane <- tab %>%
     transmute(cecha = etykieta(cecha), `XGBoost` = udzial_xgb,
@@ -49,6 +51,7 @@ wykres_waznosci_porownanie <- function(tab) {
   ggsave(file.path(OUT, "rys_waznosc_enet_vs_xgb.png"), g, width = 8, height = 5, dpi = 150)
 }
 
+# Wykres ważności permutacyjnej XGBoost determinantów z rozrzutem między latami.
 wykres_waznosci_xgb <- function(importance) {
   dane <- importance %>%
     filter(!cecha %in% c("rok", "x", "y")) %>%
@@ -101,6 +104,7 @@ wykres_waznosci_xgb <- function(importance) {
   invisible(p)
 }
 
+# Wykres n powiatów o największym prognozowanym ubytku ludności.
 wykres_top_ryzyka <- function(ranking, n = 20) {
   top <- ranking %>%
     slice_head(n = n) %>%
@@ -128,6 +132,7 @@ wykres_top_ryzyka <- function(ranking, n = 20) {
   invisible(p)
 }
 
+# Mapy PNG: klasy peryferyjności, prognoza zmiany ludności 2025-2030 i efekt pakietu interwencji.
 mapy_statyczne <- function(granice, klasy, ranking, scen) {
   motyw <- theme_void(base_size = 11) +
     theme(legend.position = "right",
@@ -187,6 +192,7 @@ mapy_statyczne <- function(granice, klasy, ranking, scen) {
   }
 }
 
+# Czytelna nazwa cechy do wykresów (np. "udział 65+" zamiast udzial_65_plus).
 etykieta <- function(x) {
   lab <- c(PREDYKTORY, PREDYKTORY_DEMOGRAFICZNE,
            miasto = "miasto na prawach pow.", rok = "rok (trend)",
@@ -237,6 +243,8 @@ wykresy_gw <- function(loc, granice) {
                  "rys_gwxgb_dominanta_bez65.png")
 }
 
+# Wykresy i tabela artefaktów zmian granic: ile obserwacji poprawiono w każdym roku
+# i jak zmienił się rozkład zmiany ludności po poprawce.
 wykresy_artefaktow <- function(df) {
   wymagane <- c("rok", "dep_surowe", "dep", "zmiana_granic")
   brakujace <- setdiff(wymagane, names(df))

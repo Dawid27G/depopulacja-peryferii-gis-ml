@@ -1,3 +1,9 @@
+# =============================================================================
+#  Etapy 3 i 9: ekonometria. Determinanty depopulacji w modelach pooled OLS i panel FE
+#  (z testem Hausmana), analiza wrażliwości na braki danych o lekarzach oraz ekonometria
+#  przestrzenna (SAR, SEM, SDM i pokrewne) na wszystkich powiatach.
+# =============================================================================
+
 # Predyktory wchodzą do regresji z OPÓŹNIENIEM t-1. Wersja jednoczesna była
 # obciążona mechanicznie: gęstość zaludnienia = ludność / powierzchnia, a firmy,
 # dochody i lekarze są liczone per capita, więc zmiana ludności w roku t
@@ -26,6 +32,7 @@ regresja_laczna <- function(d, zpreds) {
   feols(f, data = d, cluster = ~kod_powiatu)
 }
 
+# Panel FE (powiat + rok) z błędami klastrowanymi po powiecie oraz test Hausmana FE vs RE.
 modele_panelowe <- function(d, zpreds) {
   rhs <- paste(zpreds, collapse = " + ")
 
@@ -42,6 +49,7 @@ modele_panelowe <- function(d, zpreds) {
   list(fe = fe, haus = phtest(fe_p, re_p))
 }
 
+# Prognoza z panelowego modelu FE uczonego na danych uczących (efekt stały powiatu + predyktory).
 predykcja_fe <- function(train, test, cechy) {
   # cechy stałe w czasie są pochłaniane przez efekt stały powiatu
   cechy_fe <- setdiff(cechy, c("x", "y", "odl_stolica_km"))
@@ -52,9 +60,6 @@ predykcja_fe <- function(train, test, cechy) {
   as.numeric(predict(model, newdata = test))
 }
 
-# ---------------------------------------------------------------------------
-# 7b. EKONOMETRIA PRZESTRZENNA: testy LM, panelowe SAR / SEM / SARAR / SDM / SDEM
-# ---------------------------------------------------------------------------
 # Pełny panel 380 powiatów (zbalansowany), sąsiedztwo graniczne (queen)
 # z powiaty.geojson, macierz W standaryzowana wierszami. Ta sama specyfikacja
 # co FE: predyktory z t-1, standaryzowane, efekty stałe powiatu i roku
@@ -103,6 +108,9 @@ cechy_sdm <- function(panel_all, granice) {
   wynik
 }
 
+# Ekonometria przestrzenna na zbalansowanym panelu wszystkich powiatów: Moran I reszt FE,
+# testy LM, modele SAR, SEM, SARAR, SDM, SDEM z efektami stałymi, test Walda SDM vs SAR
+# i efekty bezpośrednie/pośrednie. Wyniki trafiają do outputs/przestrzenne_*.csv.
 ekonometria_przestrzenna <- function(panel_all, granice) {
   m <- przygotuj_macierz(panel_all)
   d <- m$d
@@ -230,6 +238,7 @@ ekonometria_przestrzenna <- function(panel_all, granice) {
        n_powiatow = length(kody), sasiedzi_sr = mean(spdep::card(nb)))
 }
 
+# Uzupełnia brakujące lata liczby lekarzy interpolacją liniową w obrębie powiatu (tylko do analizy wrażliwości).
 imputuj_lekarzy_interpolacja <- function(panel) {
   panel %>%
     arrange(kod_powiatu, rok) %>%
@@ -263,6 +272,7 @@ imputuj_lekarzy_interpolacja <- function(panel) {
     select(-lekarze_10tys_brak)
 }
 
+# Sprawdza, czy wynik FE zmienia się, gdy brakujące dane o lekarzach uzupełnimy interpolacją.
 analiza_wrazliwosci_lekarze <- function(panel) {
   panel_imp <- imputuj_lekarzy_interpolacja(panel)
   m0 <- przygotuj_macierz(panel)

@@ -64,7 +64,6 @@ PREDYKTORY_DEMOGRAFICZNE <- c(
   saldo_migracji_1000    = "saldo migracji / 1000"
 )
 PREDYKTORY_PANEL <- PREDYKTORY
-PREDYKTORY_STRUKTURALNE <- PREDYKTORY
 # Cechy GW-XGBoost: predyktory z t-1, trend roczny i odległość od miasta
 # wojewódzkiego ("miasto" pominięte, bo w próbie peryferyjnej jest stałe).
 CECHY_GW <- c(names(PREDYKTORY), "odl_stolica_km", "rok")

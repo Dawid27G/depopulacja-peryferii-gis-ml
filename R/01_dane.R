@@ -1,6 +1,9 @@
-# ---------------------------------------------------------------------------
-# 1. WCZYTANIE I CZYSZCZENIE
-# ---------------------------------------------------------------------------
+# =============================================================================
+#  Etap 1: dane. Wczytanie i czyszczenie danych GUS, korekta powiatów jednoimiennych,
+#  zmienna zależna z poprawką artefaktów zmian granic, klasyfikacja peryferyjności,
+#  współrzędne i odległości od miast wojewódzkich, audyty jakości danych.
+# =============================================================================
+
 # dataset.xlsx zawiera sztuczne duplikaty (błędne scalenie many-to-many):
 # pary (powiat, rok) powtarzają się 16 lub 32 razy. Zamiast keep='first'
 # agregujemy medianą w obrębie pary klucza (odporna na pojedyncze błędne rekordy).
@@ -139,6 +142,8 @@ wplyw_korekty_na_klasy <- function(klasy, coords) {
   wynik
 }
 
+# Kontrola jakości zmiennych liczbowych: braki, zakres, mediana i liczba wartości skrajnych
+# (dalej niż 6 MAD od mediany). Zapisuje tabelę do kontroli, niczego nie zmienia w danych.
 raport_jakosci_danych <- function(panel) {
   numeryczne <- names(panel)[vapply(panel, is.numeric, logical(1))]
   podsumowanie <- bind_rows(lapply(numeryczne, function(nm) {
@@ -162,6 +167,7 @@ raport_jakosci_danych <- function(panel) {
   podsumowanie
 }
 
+# Wczytuje przyrost naturalny i saldo migracji na 1000 mieszkańców z dml_panel_ml.csv.
 wczytaj_panel_ml <- function() {
   plik <- file.path(UPLOADS, "dml_panel_ml.csv")
   if (!file.exists(plik)) {
@@ -177,6 +183,8 @@ wczytaj_panel_ml <- function() {
     distinct(kod_powiatu, rok, .keep_all = TRUE)
 }
 
+# Dołącza do panelu przyrost naturalny i saldo migracji (składniki bilansu ludności),
+# jeśli nie ma ich w danych głównych. Bez nich nie da się wykryć artefaktów zmian granic.
 wzbogac_panel_ml <- function(panel) {
   potrzebne <- names(PREDYKTORY_DEMOGRAFICZNE)
   dodatkowe <- wczytaj_panel_ml()
@@ -206,6 +214,8 @@ wzbogac_panel_ml <- function(panel) {
                               paste0(potrzebne, ".y"))))
 }
 
+# Liczy zmienne pochodne (firmy na 1000 mieszk., płace względem kraju) i zmienną zależną dep:
+# roczną zmianę ludności na 1000 mieszk. z poprawką artefaktów zmian granic z bilansu ludności.
 dodaj_zmienne <- function(df) {
   regon <- "podmioty_gospodarki_narodowej_wpisane_do_rejestru_regon_razem"
   df <- df %>%
@@ -235,6 +245,8 @@ dodaj_zmienne <- function(df) {
   )
 }
 
+# Indeks rdzeniowości = średnia ze standaryzowanych: log gęstości, płac, firm i dochodów
+# własnych z lat bazowych. Tercyle indeksu dają klasy: peryferie, półperyferie, rdzeń.
 sklasyfikuj_peryferyjnosc <- function(df, lata = LATA_BAZOWE) {
   z    <- function(x) (x - mean(x, na.rm = TRUE)) / sd(x, na.rm = TRUE)
   comp <- c("gestosc_zaludnienia", "wage_rel", "podmioty_1000", "doch_wlasne_pc")
@@ -253,6 +265,7 @@ sklasyfikuj_peryferyjnosc <- function(df, lata = LATA_BAZOWE) {
     select(kod_powiatu, klasa, indeks_rdzeniowosci)
 }
 
+# Wczytuje centroidy powiatów i przelicza je na kilometry (prosta projekcja, wystarczająca dla Polski).
 wczytaj_wspolrzedne <- function() {
   plik <- file.path(UPLOADS, "centroidy_powiatow.csv")
   if (!file.exists(plik)) return(NULL)
@@ -285,6 +298,7 @@ odleglosc_od_stolic <- function(coords) {
 # Cechy stałe w czasie dostępne w panelu (obecnie: odległość od stolicy woj.).
 cechy_statyczne <- function(d) intersect("odl_stolica_km", names(d))
 
+# Dołącza nazwy powiatów (z mapowania kodów na PRG) do tabeli rankingu.
 dolacz_nazwy_powiatow <- function(ranking) {
   plik <- file.path(UPLOADS, "powiaty_mapowanie_kodow.csv")
   if (!file.exists(plik)) {
@@ -313,9 +327,6 @@ dolacz_nazwy_powiatow <- function(ranking) {
     select(ranking_ryzyka, kod_powiatu, nazwa_powiatu, everything())
 }
 
-# ---------------------------------------------------------------------------
-# MAPY GIS (granice powiatów z powiaty.geojson, PRG/geoportal)
-# ---------------------------------------------------------------------------
 wczytaj_granice <- function() {
   if (!requireNamespace("sf", quietly = TRUE)) {
     stop("Mapy wymagają pakietu 'sf': install.packages('sf').")
@@ -331,9 +342,6 @@ wczytaj_granice <- function() {
   sf::st_make_valid(g)
 }
 
-# ---------------------------------------------------------------------------
-# 8. AUDYT BRAKÓW I ANALIZA WRAŻLIWOŚCI
-# ---------------------------------------------------------------------------
 audyt_pokrycia_zrodel <- function() {
   eko <- read_excel(file.path(UPLOADS, "dataset.xlsx")) %>%
     transmute(kod_powiatu = trimws(as.character(kod_powiatu)),
@@ -382,6 +390,7 @@ audyt_pokrycia_zrodel <- function() {
   invisible(podsumowanie)
 }
 
+# Zapisuje, ile obserwacji, powiatów i lat obejmuje każdy zbiór danych (panel, regresja, ML).
 raportuj_zakresy_modeli <- function(panel, d, d_panel) {
   data.frame(
     zbior = c("panel_clean", "regresja_FE", "modele_panelowe_XGBoost"),

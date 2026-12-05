@@ -1,3 +1,9 @@
+# =============================================================================
+#  Etapy 5, 8 i 11: prognoza. Elastic net (model główny) z doborem alpha i lambda w czasie,
+#  rekurencyjna prognoza do 2030 r. z przedziałami z kalibracji według horyzontu, analizy
+#  wrażliwości, ranking ryzyka, porównanie klas na 380 powiatach i typologia rozwoju.
+# =============================================================================
+
 # Lata walidacyjne: ostatnie lata uczące, przed którymi są co najmniej
 # ENET_MIN_LAT_UCZACYCH lata danych (inaczej model nie miałby się na czym uczyć).
 enet_lata_walidacji <- function(lata) {
@@ -34,10 +40,13 @@ enet_dopasuj <- function(train, cechy) {
   list(model = m, s = s, alpha = najlepszy$alpha, cechy = cechy, lata_walidacji = lata_wal)
 }
 
+# Prognoza z dopasowanego elastic net (dla wybranej lambdy).
 enet_przewidz <- function(fit, dane) {
   as.numeric(predict(fit$model, as.matrix(dane[, fit$cechy]), s = fit$s))
 }
 
+# Dodaje średnią zmianę ludności powiatu z lat wcześniejszych (od ROK_OD_SR_DEP), bez wycieku
+# informacji z roku prognozowanego. Wiersze bez historii są pomijane.
 dodaj_sr_dep_hist <- function(d, panel) {
   hist <- panel %>% filter(rok >= ROK_OD_SR_DEP) %>%
     arrange(kod_powiatu, rok) %>% group_by(kod_powiatu) %>%
@@ -48,6 +57,9 @@ dodaj_sr_dep_hist <- function(d, panel) {
     filter(is.finite(sr_dep_hist))
 }
 
+# Kalibracja przedziałów prognozy według horyzontu: prognozę elastic net uruchamiamy "wstecz"
+# z lat startu (dane tylko do roku startu) i porównujemy z rzeczywistością po 1..horyzont_max latach.
+# Przedział = 90. percentyl |błędu| dla horyzontu, wymuszony jako niemalejący (cummax).
 kalibracja_horyzontow_prognozy <- function(panel, coords, lata_startu = LATA_STARTU_KALIBRACJI,
                                            horyzont_max = 6, poziom = 0.90) {
   rok_ostatni <- max(panel$rok)
@@ -215,6 +227,7 @@ prognoza_do_2030 <- function(panel, coords = NULL, rok_koncowy = 2030,
   list(prognoza = bind_rows(wyniki), model = fit, model_typ = model_typ)
 }
 
+# Ranking powiatów według skumulowanej prognozowanej zmiany ludności 2025-2030 (najszybszy ubytek = 1).
 ranking_ryzyka_depopulacji <- function(prognoza) {
   wymagane <- c(
     "kod_powiatu", "klasa", "rok",
@@ -253,6 +266,8 @@ ranking_ryzyka_depopulacji <- function(prognoza) {
     mutate(ranking_ryzyka = row_number())
 }
 
+# Powtarza kluczowe kroki na wszystkich 380 powiatach: trajektorie klas, FE osobno dla klas,
+# walidację kroczącą i prognozę do 2030 z modelu o najniższym błędzie.
 porownanie_klas <- function(panel_all, coords, granice) {
   # (a) trajektorie depopulacji
   trend <- panel_all %>%
@@ -351,9 +366,6 @@ porownanie_klas <- function(panel_all, coords, granice) {
        prognoza = rank_all)
 }
 
-# ---------------------------------------------------------------------------
-# 7e. POTENCJAŁ ROZWOJOWY: typologia trajektorii (wszystkie 380 powiatów)
-# ---------------------------------------------------------------------------
 # Dwa wymiary:
 #  - demograficzny: prognozowana skumulowana zmiana ludności 2025-2030
 #    (XGBoost na pełnym panelu); "szybka depopulacja" = poniżej mediany kraju,

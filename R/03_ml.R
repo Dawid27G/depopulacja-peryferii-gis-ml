@@ -1,3 +1,15 @@
+# =============================================================================
+#  Etapy 2, 4 i 10: uczenie maszynowe. Strojenie XGBoost przed okresem testowym, porównanie
+#  modeli w walidacji kroczącej 2019-2024 (test odporności 13 modeli z testem DM i korektą Holma),
+#  model determinantów (ważność cech, progi ALE, interakcje), GW-XGBoost, diagnostyka przestrzenna
+#  i walidacja przestrzenno-czasowa.
+#
+#  GW-XGBoost: dla każdego powiatu osobny XGBoost na wszystkich powiato-latach, z wagami z jądra
+#  przestrzennego (k najbliższych powiatów, jądro bisquare). SHAP z lokalnego modelu daje lokalne
+#  ważności i kierunki wpływu cech (analogia do GWR, ale nieliniowo).
+# =============================================================================
+
+# Dane do GW-XGBoost: predyktory z t-1, centroidy powiatów i macierz odległości między nimi.
 przygotuj_gw <- function(panel, coords) {
   d <- panel %>%
     arrange(kod_powiatu, rok) %>%
@@ -22,6 +34,8 @@ wagi_jadra <- function(odl, k) {
   ifelse(odl < h, (1 - (odl / h)^2)^2, 0)
 }
 
+# Lokalny XGBoost dla powiatu i: obserwacje ważone jądrem odległości (k najbliższych powiatów).
+# wylacz_focal = TRUE pomija sam powiat i (do walidacji leave-location-out).
 dopasuj_lokalnie <- function(G, i, k, wylacz_focal = FALSE) {
   w_pow <- wagi_jadra(G$D[i, ], k)
   if (wylacz_focal) w_pow[i] <- 0
@@ -46,6 +60,7 @@ cv_przestrzenne <- function(G, k, n_focal = 40, seed = 1) {
   sqrt(mean((bl$y - bl$p)^2))
 }
 
+# Wybiera liczbę sąsiadów k dla GW-XGBoost na podstawie błędu walidacji leave-location-out.
 wybierz_pasmo <- function(G, siatka = c(30, 60, 100, 150, Inf)) {
   wyn <- data.frame(k = siatka,
                     rmse_cv = vapply(siatka, function(k) cv_przestrzenne(G, k),
@@ -119,6 +134,7 @@ przygotuj_dane_xgb_determinanty <- function(panel, coords = NULL) {
   list(d = d, cechy = cechy)
 }
 
+# AUC z rang (statystyka Manna-Whitneya): jak dobrze prognoza odróżnia spadek ludności od wzrostu.
 auc_rank <- function(y, score) {
   y <- as.integer(y)
   ok <- is.finite(score) & !is.na(y)
@@ -131,6 +147,8 @@ auc_rank <- function(y, score) {
   (sum(r[y == 1L]) - n1 * (n1 + 1) / 2) / (n1 * n0)
 }
 
+# Metryki pomocniczej klasyfikacji "czy ludność spadnie" (AUC, czułość, swoistość, F1),
+# bo przy ok. 94% spadków sama trafność (accuracy) nic nie mówi.
 metryki_klasyfikacji_depopulacji <- function(y, p, prog = 0) {
   y_bin <- as.integer(y < 0)
   pred_bin <- as.integer(p < prog)
@@ -180,6 +198,8 @@ predykcja_xgb <- function(train, test, cechy, cfg = cfg_prognoza()) {
   xgb_przewidz(xgb_dopasuj(train, cechy, cfg), test, cechy)
 }
 
+# Losowe przeszukanie n konfiguracji XGBoost. Każdą uczymy na latach przed rokiem walidacji
+# (LATA_STROJENIA), liczbę drzew wybieramy z krzywej błędu walidacyjnego. Zwraca najlepszą konfigurację.
 xgb_random_search <- function(d, cechy, lata = LATA_STROJENIA, n = XGB_RS_N, seed = 2026,
                               plik = NULL) {
   set.seed(seed)
@@ -223,6 +243,8 @@ xgb_random_search <- function(d, cechy, lata = LATA_STROJENIA, n = XGB_RS_N, see
        siatka = siatka)
 }
 
+# Wybiera ustawienia XGBoost modelu prognostycznego spośród kilku wariantów na latach 2017-2018,
+# czyli przed pierwszym rokiem testowym.
 strojenie_xgb_panel <- function(panel, coords = NULL) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- P$d
@@ -276,6 +298,8 @@ strojenie_xgb_panel <- function(panel, coords = NULL) {
   )
 }
 
+# Sprawdza przeuczenie XGBoost: porównuje błąd na danych uczących i testowych w walidacji kroczącej
+# oraz liczy metryki klasyfikacji spadku ludności.
 walidacja_antyprzeuczeniowa_xgb <- function(panel, coords = NULL,
                                              lata_testowe = 2019:2024) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
@@ -324,6 +348,8 @@ walidacja_antyprzeuczeniowa_xgb <- function(panel, coords = NULL,
   list(foldy = foldy, podsumowanie = podsumowanie)
 }
 
+# Porównanie bazowe w walidacji kroczącej: XGBoost, FE, prognoza naiwna ("jak w poprzednim roku")
+# i XGBoost z lokalną korektą resztami sąsiadów.
 ocena_modeli_panelowych <- function(panel, coords = NULL,
                                     lata_testowe = 2019:2024) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
@@ -423,6 +449,8 @@ dodaj_progi <- function(D, progi) {
   D
 }
 
+# Dopasowuje model determinantów (bez opóźnionej zmiany ludności): XGBoost, elastic net albo
+# elastic net z progami ALE. Zwraca funkcję, która prognozuje dla nowych danych.
 dopasuj_det <- function(train, cechy, typ = c("xgb", "enet", "enet_progi")) {
   typ <- match.arg(typ)
   if (typ == "enet") {
@@ -453,6 +481,7 @@ xgb_cfg_interakcje <- function() {
          min_child_weight = 5, subsample = 0.8, colsample_bytree = 0.8)), nrounds = 350)
 }
 
+# Siła interakcji par cech z wartości interakcji SHAP w nastrojonym XGBoost (wersje t-1 i t-2 razem).
 ranking_interakcji <- function(train, cechy) {
   cfg <- xgb_cfg_interakcje()
   m <- xgb_dopasuj(train, cechy, cfg)
@@ -471,6 +500,7 @@ ranking_interakcji <- function(train, cechy) {
   r
 }
 
+# Hybryda z progami ALE rozszerzona o K najsilniejszych interakcji (iloczyny wycentrowanych cech).
 dopasuj_enet_interakcje <- function(train, cechy, K = 3) {
   kol <- function(D, v) if (v %in% names(D)) v else paste0(v, "_lag1")
   pr <- progi_ale(train, cechy)
@@ -492,6 +522,7 @@ dopasuj_enet_interakcje <- function(train, cechy, K = 3) {
   f
 }
 
+# Czy dodanie interakcji do hybrydy poprawia prognozę: walidacja krocząca i test DM względem hybrydy.
 ocena_interakcji <- function(panel, coords = NULL, lata_testowe = 2019:2024, K = c(1, 3, 5)) {
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
   ranking <- ranking_interakcji(P$d, P$cechy)
@@ -642,6 +673,7 @@ ocena_permutacyjna_determinantow <- function(panel, coords = NULL,
     structure(wyniki_roczne = surowe)
 }
 
+# Bootstrap lat testowych dla ważności permutacyjnej: przedziały ufności i p-wartości z korektą FDR.
 bootstrap_istotnosci_importance <- function(importance_roczna,
                                             n_boot = 1000,
                                             seed = 20261024) {
@@ -682,6 +714,7 @@ bootstrap_istotnosci_importance <- function(importance_roczna,
     arrange(model, p_fdr, desc(delta_rmse_srednia))
 }
 
+# Dane XGBoost z przestrzennymi opóźnieniami: średnie cech k najbliższych sąsiadów z roku t-1.
 przygotuj_dane_xgb_przestrzenny <- function(panel, coords, k = 8) {
   if (is.null(coords)) {
     stop("Przestrzenny XGBoost wymaga centroidow_powiatow.csv.")
@@ -721,6 +754,7 @@ przygotuj_dane_xgb_przestrzenny <- function(panel, coords, k = 8) {
   )
 }
 
+# Czy cechy sąsiadów poprawiają XGBoost: walidacja krocząca modelu bazowego i przestrzennego.
 ocena_xgb_przestrzennego <- function(panel, coords,
                                      lata_testowe = 2019:2024,
                                      k = 8) {
@@ -791,6 +825,7 @@ q90_bledow_xgb <- function(panel, coords = NULL, lata_testowe = 2019:2024, pozio
   unname(quantile(bledy$blad_abs, probs = poziom, na.rm = TRUE, type = 8))
 }
 
+# Statystyka Moran I z testem permutacyjnym (dwustronnym): czy wartości sąsiadów są do siebie podobne.
 moran_i <- function(z, W, n_permutacji = 199, seed = 1) {
   z <- as.numeric(z)
   ok <- is.finite(z)
@@ -817,6 +852,7 @@ moran_i <- function(z, W, n_permutacji = 199, seed = 1) {
   )
 }
 
+# Macierz wag k najbliższych sąsiadów, standaryzowana wierszami.
 macierz_knn <- function(coords, k = 8) {
   xy <- as.matrix(coords[, c("x", "y")])
   D <- as.matrix(dist(xy))
@@ -829,6 +865,7 @@ macierz_knn <- function(coords, k = 8) {
   W
 }
 
+# Moran I zmiany ludności i reszt XGBoost w każdym roku testowym: czy w błędach zostaje wzorzec przestrzenny.
 ocena_autokorelacji_przestrzennej <- function(panel, coords = NULL,
                                                lata_testowe = 2019:2024,
                                                k = 8,
@@ -876,6 +913,7 @@ ocena_autokorelacji_przestrzennej <- function(panel, coords = NULL,
   bind_rows(wyniki)
 }
 
+# Panelowy XGBoost z jednym rokiem testowym (ostatnim) i wczesnym zatrzymaniem na roku walidacyjnym.
 uruchom_xgb_panel <- function(panel, coords = NULL) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
   d <- P$d
@@ -957,6 +995,8 @@ gwxgb_lokalne <- function(G, k) {
   }))
 }
 
+# Lokalne testy permutacyjne GW-XGBoost: dla każdego powiatu i cechy wzrost błędu po permutacji
+# cechy, p-wartość permutacyjna i korekta FDR.
 gwxgb_lokalne_permutacje <- function(G, k, n_permutacji = 99,
                                      seed = 20261024) {
   set.seed(seed)
@@ -990,10 +1030,12 @@ gwxgb_lokalne_permutacje <- function(G, k, n_permutacji = 99,
     mutate(p_fdr = p.adjust(p_permutacyjne, method = "BH"))
 }
 
+# Random search XGBoost dla testu odporności (ta sama procedura co dla modelu determinantów).
 strojenie_xgb_losowe <- function(d, cechy) {
   xgb_random_search(d, cechy, plik = "strojenie_xgb_losowe.csv")
 }
 
+# Sieć neuronowa MLP (pakiet nnet) na standaryzowanych cechach; prognoza = średnia z kilku startów.
 mlp_dopasuj <- function(train, test, cechy, size, decay, n_startow = 5) {
   mu <- colMeans(train[, cechy]); sdv <- apply(train[, cechy], 2, sd)
   sdv[!is.finite(sdv) | sdv == 0] <- 1
@@ -1008,6 +1050,7 @@ mlp_dopasuj <- function(train, test, cechy, size, decay, n_startow = 5) {
   }))
 }
 
+# Losowe przeszukanie liczby neuronów i regularyzacji MLP na latach 2017-2018.
 strojenie_mlp <- function(d, cechy, n_konfiguracji = 20, seed = 2026) {
   set.seed(seed)
   siatka <- data.frame(size = sample(1:12, n_konfiguracji, replace = TRUE),
@@ -1031,6 +1074,7 @@ rf_dopasuj <- function(train, test, cechy, cfg, n_drzew = 500) {
   as.numeric(predict(m, as.data.frame(test[, cechy]))$predictions)
 }
 
+# Losowe przeszukanie ustawień Random Forest (mtry, min.node.size, sample.fraction) na latach 2017-2018.
 strojenie_rf <- function(d, cechy, n_konfiguracji = 20, seed = 2026) {
   set.seed(seed)
   p <- length(cechy)
@@ -1066,6 +1110,8 @@ strojenie_grf <- function(d, cechy, n_konfiguracji = 10, seed = 2026) {
   siatka[which.min(siatka$rmse_walidacja), ]
 }
 
+# XGBoost "within" (hybryda FE): cel i cechy pomniejszone o średnie powiatu z lat uczących;
+# prognoza = średnia powiatu + przewidziane odchylenie.
 xgb_within <- function(train, test, cechy, cfg) {
   zmienne <- setdiff(cechy, c("rok", "x", "y", "odl_stolica_km", "sr_dep_hist"))
   srednie <- train %>% group_by(kod_powiatu) %>%
@@ -1082,6 +1128,7 @@ xgb_within <- function(train, test, cechy, cfg) {
   te$m_dep + xgb_przewidz(xgb_dopasuj(tr, cechy_w, cfg), te, cechy_w)
 }
 
+# Geographical Random Forest: las lokalny na k najbliższych powiatach zmieszany z lasem globalnym.
 grf_predykcja <- function(train, test, cechy, k = 30, waga_lokalna = 0.5,
                           min_node_size = 5) {
   rf <- function(df, n) ranger::ranger(x = as.data.frame(df[, cechy]), y = df$dep,
@@ -1145,6 +1192,8 @@ ocena_wyboru_modelu <- function(pred) {
   invisible(list(wybor = wybor, zagniezdzony = tab_z, holdout = holdout))
 }
 
+# Test odporności: 13 modeli w identycznej walidacji kroczącej 2019-2024, test DM względem FE
+# z korektą Holma, strojenie hiperparametrów przed okresem testowym i ocena odporności wyboru modelu.
 porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
                                  sdm = NULL) {
   P <- przygotuj_dane_xgb_panel(panel, coords)
@@ -1271,9 +1320,6 @@ porownanie_modeli_ml <- function(panel, coords, lata_testowe = 2019:2024,
   tabela
 }
 
-# ---------------------------------------------------------------------------
-# 7c. NIELINIOWOŚCI: ALE (Accumulated Local Effects) dla modelu determinantów
-# ---------------------------------------------------------------------------
 # ALE (Apley i Zhu 2020) zamiast PDP: przy skorelowanych cechach (np. udział
 # 65+ i gęstość) PDP uśrednia po nierealistycznych kombinacjach wartości.
 # Zmiana cechy przesuwa jednocześnie jej lag1 i lag2 (poziom zmiennej), żeby
@@ -1307,6 +1353,7 @@ ale_cecha <- function(model, X, zmienna, n_bins = 10) {
   data.frame(cecha = zmienna, x = krawedzie, ale = ale, n_w_koszu = c(n, NA))
 }
 
+# Ocena kształtu krzywej ALE: R² prostej i model łamany z jednym progiem (gdzie zmienia się nachylenie).
 ocena_nieliniowosci <- function(krzywa) {
   x <- krzywa$x; y <- krzywa$ale
   lin <- lm(y ~ x)
@@ -1327,6 +1374,7 @@ ocena_nieliniowosci <- function(krzywa) {
              row.names = NULL)
 }
 
+# Krzywe ALE wszystkich cech z addytywnego XGBoost determinantów, ich ocena i wykres.
 analiza_nieliniowosci <- function(panel, coords) {
   P <- przygotuj_dane_xgb_determinanty(panel, coords)
   model <- xgb_dopasuj(P$d, P$cechy, cfg_det_add())
@@ -1357,9 +1405,6 @@ analiza_nieliniowosci <- function(panel, coords) {
   ocena
 }
 
-# ---------------------------------------------------------------------------
-# 7d. WALIDACJA PRZESTRZENNO-CZASOWA (bloki przestrzenne)
-# ---------------------------------------------------------------------------
 # Walidacja losowa zawyża jakość modelu, gdy obserwacje sąsiednich powiatów
 # i kolejnych lat są do siebie podobne. Porównujemy trzy schematy:
 #  - losowy (10 foldów po obserwacjach) - punkt odniesienia, optymistyczny,
