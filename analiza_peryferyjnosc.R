@@ -1862,8 +1862,8 @@ diagnostyka_klastrow_lokalnych <- function(panel, coords,
 # ---------------------------------------------------------------------------
 # Elastic net (Zou i Hastie 2005; pakiet glmnet) = regresja liniowa z karą
 # L1 (lasso, selekcja cech) + L2 (ridge, stabilność przy skorelowanych
-# cechach). W teście odporności był jedynym modelem istotnie lepszym od FE,
-# dlatego to on generuje główną prognozę do 2030 r.
+# cechach). W teście odporności ma najniższy średni błąd i jest istotnie lepszy
+# od FE, dlatego to on generuje główną prognozę do 2030 r.
 # Dobór alpha i lambda bez mieszania lat (walidacja krocząca wewnątrz danych
 # uczących): dla każdego z ENET_LATA_WALIDACJI ostatnich lat uczących model
 # uczy się na latach wcześniejszych i prognozuje ten rok. Wybieramy parę

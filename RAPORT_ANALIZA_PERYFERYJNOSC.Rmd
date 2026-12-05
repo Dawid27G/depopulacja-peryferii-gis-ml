@@ -127,11 +127,11 @@ model, który odpowiada na nie najlepiej. Kluczowe wyniki sprawdzamy drugim mode
 
 | Pytanie | Model główny | Dlaczego | Kontrola odporności |
 |---|---|---|---|
-| Jak zmieni się ludność do 2030 r.? (mapa przyszłości) | elastic net | najniższy średni błąd ex ante 2019–2024; istotnie lepszy od FE (test DM z korektą Holma), niższy błąd także na odłożonych latach 2023–2024 | prognoza XGBoost (sekcja 6) |
+| Jak zmieni się ludność do 2030 r.? (mapa przyszłości) | elastic net | najniższy średni błąd ex ante 2019–2024; istotnie lepszy od FE (test DM z korektą Holma); wynik na odłożonych latach 2023–2024 w sekcji 4 | prognoza XGBoost (sekcja 6) |
 | Jakie czynniki i w którą stronę? | panel FE, SDM | interpretowalne współczynniki, istotność, efekty sąsiedztwa | ważność cech w EN i XGBoost (sekcja 4) |
 | Czy zależności są nieliniowe, gdzie są progi? | XGBoost (krzywe ALE) | model liniowy z definicji nie wykryje progu | stabilność progów w 6 oknach uczących; czy progi poprawiają model liniowy (sekcja 4) |
 | Czy mechanizm różni się w przestrzeni? | GW-XGBoost | wymaga modelu lokalnego | lokalne testy permutacyjne z FDR |
-| Co dałyby interwencje? | hybryda: elastic net + progi z ALE | najniższy błąd wśród modeli determinantów (przewaga nieistotna), a jednocześnie uwzględnia progi | te same scenariusze w XGBoost i czystym elastic net (sekcja 8) |
+| Co dałyby interwencje? | hybryda: elastic net + progi z ALE | model liniowy z jawnymi współczynnikami, który uwzględnia progi; błąd podobny jak w innych modelach determinantów (różnice nieistotne) | te same scenariusze w XGBoost i czystym elastic net (sekcja 8) |
 
 Zmienna zależna: **roczna zmiana ludności na 1000 mieszkańców** (‰). Artefakty zmian granic administracyjnych
 wykrywamy z **bilansu ludności**: zmiana ludności powinna równać się przyrostowi naturalnemu plus saldu migracji.
@@ -378,12 +378,15 @@ kable(ho %>% head(8) %>% transmute(Model = model, `RMSE 2019–2022 (wybór)` = 
       caption = "8 najlepszych modeli według lat 2019–2022")
 t_ho <- wz_t[grepl("2023", wz_t$porownanie), ]
 lepsze_ho <- ho$model[ho$rmse_2023_2024 < ho$rmse_2023_2024[1]]
+pr_ml <- wcz("porownanie_modeli_ml_predykcje.csv")
+en23 <- with(subset(pr_ml, model == "Elastic net" & rok == 2023), sqrt(mean((dep - pred)^2)))
 ```
 
-Na latach 2019–2022 wygrywa **`r ho$model[1]`**. Na odłożonych latach 2023–2024 ma `r if (t_ho$srednia_roznica < 0 && t_ho$p < .05) "**istotnie niższy błąd niż FE**" else if (t_ho$srednia_roznica < 0) "**niższy błąd niż FE, ale różnica jest nieistotna**" else "**wyższy błąd niż FE**"`
-(`r f2(ho$rmse_2023_2024[1], 2)`‰ wobec `r f2(ho$rmse_2023_2024[ho$model == "FE panelowy"], 2)`‰; p = `r f2(t_ho$p, 3)`). Dwa lata
+Na latach 2019–2022 wygrywa **`r ho$model[1]`**. Na odłożonych latach 2023–2024 ma `r if (t_ho$srednia_roznica < 0 && t_ho$p < .05) "**istotnie niższy błąd niż FE**" else if (t_ho$srednia_roznica < 0) "**niższy błąd niż FE, ale różnica jest nieistotna**" else if (t_ho$p < .05) "**istotnie wyższy błąd niż FE**" else "**wyższy błąd niż FE, ale różnica jest nieistotna**"`
+(`r f2(ho$rmse_2023_2024[1], 2)`‰ wobec `r f2(ho$rmse_2023_2024[ho$model == "FE panelowy"], 2)`‰; p `r ifelse(t_ho$p < .001, "< 0,001", paste("=", f2(t_ho$p, 3)))`). Dwa lata
 to jednak tylko dwie próby, więc ten test ma małą moc.
 `r if (length(lepsze_ho) > 0) paste0("W tych dwóch latach niższy błąd ma jednak ", length(lepsze_ho), " innych modeli, m.in. ", paste(head(lepsze_ho, 3), collapse = ", "), ". Ranking modeli ML zmienia się więc zależnie od okresu.") else ""`
+`r if (t_ho$srednia_roznica > 0) paste0("Słaby wynik elastic net dotyczy głównie 2023 r. (RMSE ", f2(en23, 2), "‰). Hiperparametry na ten rok model dobrał na latach 2020–2022, czyli w okresie pandemii i napływu uchodźców, które słabo przypominały rok 2023. To słabość elastic net warta odnotowania: jego dobór ustawień zależy od tego, jak typowe były ostatnie lata.") else ""`
 Zastrzeżenie: lata 2023–2024 nie są dla nas całkiem „dziewicze”, bo pełną tabelę wyników oglądaliśmy już wcześniej.
 Sama reguła wyboru jest jednak mechaniczna.
 
@@ -399,10 +402,11 @@ Sama reguła wyboru jest jednak mechaniczna.
   a w latach turbulentnych bezpieczniejszy jest model z regularyzacją.
 
 **Wniosek:** najmocniejszy wynik to **przewaga elastic net nad panelowym modelem FE**: istotna w pełnym okresie 2019–2024
-(test DM z korektą Holma), a na odłożonych latach 2023–2024 `r if (t_ho$srednia_roznica < 0 && t_ho$p < .05) "również istotna" else if (t_ho$srednia_roznica < 0) "w tym samym kierunku, choć przy dwóch latach nieistotna" else "niepotwierdzona"`.
+(test DM z korektą Holma), a na odłożonych latach 2023–2024 `r if (t_ho$srednia_roznica < 0 && t_ho$p < .05) "również istotna" else if (t_ho$srednia_roznica < 0) "w tym samym kierunku, choć przy dwóch latach nieistotna" else if (t_ho$p < .05) "odwrotna: w tych dwóch latach elastic net jest istotnie gorszy od FE" else "niepotwierdzona"`.
 Nieodporna jest teza, że elastic net jest „najlepszym z 13 modeli”.
 Między czołowymi modelami różnice są mniejsze niż wpływ wstrząsów rocznych. Elastic net wybraliśmy jako
-najprostszy, najstabilniejszy i najlepszy średnio. Pełną weryfikację dadzą dopiero kolejne lata danych GUS
+prosty model o najniższym średnim błędzie w całym okresie 2019–2024, istotnie lepszy od FE, a nie jako
+model lepszy w każdym roku. Pełną weryfikację dadzą dopiero kolejne lata danych GUS
 (2025 i następne).
 
 **Interpretacja:** w panelu 127 powiatów (ok. 1000 obserwacji uczących) przewidywalna część depopulacji
@@ -451,7 +455,7 @@ kable(bind_rows(fmt_cfg(head(st_det, 5)) %>% mutate(Rola = c("XGBoost determinan
 ```
 
 Strojenie wybrało drzewa o głębokości `r st_det$max_depth[1]`. W latach testowych 2019–2024 XGBoost determinantów
-ma teraz RMSE `r f2(det_x, 3)`‰ zamiast 2,571‰. Elastic net ma `r f2(det_e, 3)`‰, więc strojenie wyraźnie zmniejszyło przewagę modelu liniowego`r if (det_x > det_e) ', ale jej nie zniosło' else ''`.
+ma teraz RMSE `r f2(det_x, 3)`‰ zamiast 2,571‰. Elastic net ma `r f2(det_e, 3)`‰, `r if (det_x > det_e) "więc strojenie wyraźnie zmniejszyło przewagę modelu liniowego, ale jej nie zniosło" else "więc po strojeniu XGBoost ma niższy średni błąd niż model liniowy"`.
 
 **Z którego XGBoost liczymy progi?** Progi trafiają do hybrydy, czyli modelu **addytywnego**: każda cecha
 wchodzi do niego osobnym członem, bez interakcji. Wyznaczamy je więc z najlepszej konfiguracji **addytywnej**
@@ -483,12 +487,13 @@ dm_he <- det_dm[grepl("^Hybryda", det_dm$model_a) & grepl("^Elastic", det_dm$mod
 
 Wnioski:
 
-- `r if (dm_ex$p < .05 && dm_ex$srednia_roznica < 0) "**Elastic net jest istotnie dokładniejszy od XGBoost również w modelu determinantów.** Liniowa część zależności jest silna, a pełna elastyczność XGBoost przy ok. 1000 obserwacjach uczących prowadzi do przeuczenia." else paste0("**Elastic net i nastrojony XGBoost w modelu determinantów nie różnią się istotnie** (p = ", f2(dm_ex$p, 2), "). XGBoost dorównuje modelowi liniowemu, ale go nie przewyższa, a jego błąd bardziej waha się między latami. Przy ok. 1000 obserwacjach uczących elastyczność drzew nie daje przewagi.")`
+- `r if (dm_ex$p < .05 && dm_ex$srednia_roznica < 0) "**Elastic net jest istotnie dokładniejszy od XGBoost również w modelu determinantów.** Liniowa część zależności jest silna, a pełna elastyczność XGBoost przy ok. 1000 obserwacjach uczących prowadzi do przeuczenia." else paste0("**Elastic net i nastrojony XGBoost w modelu determinantów nie różnią się istotnie** (p = ", f2(dm_ex$p, 2), "). ", if (dm_ex$srednia_roznica > 0) "XGBoost ma niższy średni błąd, ale różnica jest nieistotna, a jego błąd bardziej waha się między latami." else "XGBoost dorównuje modelowi liniowemu, ale go nie przewyższa, a jego błąd bardziej waha się między latami.", " Przy ok. 1000 obserwacjach uczących elastyczność drzew nie daje wyraźnej przewagi.")`
 - Progi z XGBoost dodane do modelu liniowego **`r if (dm_he$srednia_roznica < 0) "obniżają błąd" else "nie obniżają błędu"`**
   (lepiej w `r dm_he$lat_lepszy` z 6 lat, p = `r f2(dm_he$p, 3)`).
   `r if (dm_he$srednia_roznica < 0 && dm_he$p < .1) "Nieliniowości wykryte przez ML są więc realne, ale żeby je wykorzystać, wystarcza kilka progów. Pełny model drzewiasty nie jest potrzebny." else if (dm_he$srednia_roznica < 0) paste0(if (dm_he$lat_lepszy >= 4) "Poprawa jest widoczna w większości lat, ale nie jest statystycznie istotna." else "Poprawa jest minimalna i niestabilna między latami.", " Progi traktujemy więc przede wszystkim jako sposób na odwzorowanie i opisanie nieliniowości, a nie jako źródło wyraźnie lepszej prognozy.") else ""`
-- Dlatego **scenariusze interwencji liczymy na modelu hybrydowym** (sekcja 8). Ma najniższy błąd
-  spośród modeli determinantów, a jednocześnie odwzorowuje efekty progowe.
+- **Scenariusze interwencji liczymy na modelu hybrydowym** (sekcja 8). Różnice błędu między modelami
+  determinantów są nieistotne, więc o wyborze decydują inne cechy: hybryda jest modelem liniowym z jawnymi
+  współczynnikami, w przeciwieństwie do drzew ekstrapoluje poza zakres danych i odwzorowuje efekty progowe.
 
 ```{r}
 w <- walid
@@ -928,6 +933,30 @@ w powiatach najszybciej się wyludniających. XGBoost nie ekstrapoluje poza zakr
 więc jego prognozy roczne zatrzymują się na `r f2(pp_xg$najnizsza_prognoza_roczna, 1)`‰.
 Elastic net, jako model liniowy, tego ograniczenia nie ma, co jest kolejnym argumentem za nim.
 
+**Odporność na założenia prognozy.** Sprawdziliśmy dwa założenia, od których prognoza mogłaby zależeć:
+
+```{r}
+wp <- wcz("prognoza_warianty_predyktorow.csv"); wr <- wcz("prognoza_bez_cechy_rok.csv")
+kable(data.frame(
+  Wariant = c(wp$wariant, wr$wariant[2]),
+  `Średnia zmiana 2025–2030` = paste0(f2(c(wp$srednia_zmiana_2025_2030_pct, wr$srednia_zmiana_2025_2030_pct[2]), 1), "%"),
+  `Korelacja rankingu z prognozą główną` = c("–", f2(wp$korelacja_spearmana_rankingow[2], 3), f2(wr$korelacja_spearmana_rankingow[2], 3)),
+  `Wspólne w top 20` = c("–", wp$wspolne_w_top20[2], wr$wspolne_w_top20[2]),
+  check.names = FALSE),
+  caption = "Prognoza elastic net przy innych założeniach")
+```
+
+- **Ścieżki predyktorów.** Prognoza główna zakłada, że cechy powiatów zmieniają się dalej zgodnie z trendem
+  z lat 2022–2024. Gdy zamrozimy je na poziomie 2024 r., średni ubytek wynosi `r f2(-wp$srednia_zmiana_2025_2030_pct[2], 1)`%
+  zamiast `r f2(-wp$srednia_zmiana_2025_2030_pct[1], 1)`%, a ranking powiatów praktycznie się nie zmienia.
+  Prognozę napędza więc historia zmian ludności, a nie założenie o trendzie cech.
+- **Cecha `rok`.** W modelu rekurencyjnym liniowy trend czasu mógłby się mechanicznie przedłużać na lata
+  2025–2030. Bez tej cechy średni ubytek wynosi `r f2(-wr$srednia_zmiana_2025_2030_pct[2], 1)`%, a ranking jest
+  praktycznie identyczny. Model bez `rok` ma w walidacji kroczącej niższy błąd (`r f2(wr$rmse_walidacji_2019_2024[2], 3)`‰
+  wobec `r f2(wr$rmse_walidacji_2019_2024[1], 3)`‰). Nie zmieniamy jednak modelu głównego, bo ta przewaga jest zmierzona
+  na tych samych latach testowych, na których oceniamy modele. Wybór na tej podstawie byłby kolejną decyzją
+  podjętą po obejrzeniu wyników. Wniosek jest ten sam w obu wersjach.
+
 ## 7. Porównanie typów jednostek: rdzeń, półperyferie, peryferie
 
 Kluczowe kroki powtórzono na **wszystkich `r nrow(klasy)` powiatach**: trajektorie, FE osobno
@@ -1051,7 +1080,7 @@ ty_p <- ty %>% filter(klasa == "peryferyjne")
 ## 8. Scenariusze interwencji
 
 Scenariusze symulujemy na **modelu determinantów**, a dokładnie na hybrydzie elastic net z progami z ALE.
-Ma najniższy błąd wśród modeli determinantów (sekcja 4; przewaga nad czystym elastic net nie jest istotna) i uwzględnia efekty progowe. Model prognostyczny
+Błąd modeli determinantów jest zbliżony, a różnice między nimi są nieistotne (sekcja 4). Hybrydę wybraliśmy, bo jest modelem liniowym z jawnymi współczynnikami i jednocześnie uwzględnia efekty progowe. Model prognostyczny
 opiera się niemal wyłącznie na bezwładności zmiany ludności, więc nie reaguje na zmiany cech strukturalnych. Interwencja to trwała
 zmiana poziomu cechy, a jej efektem jest różnica prognozowanej rocznej zmiany ludności (‰).
 
@@ -1094,7 +1123,7 @@ b <- function(n) bt_tab[bt_tab$scenariusz == n, ]
 
 Na poziomie 5% w obu wariantach istotne są: `r paste(ist$scenariusz, collapse = ", ")`.
 `r nist <- bt_tab %>% filter(p_bootstrap >= .05, p2 >= .05); gran <- bt_tab %>% filter(xor(p_bootstrap < .05, p2 < .05)); paste0(if (nrow(nist) > 0) paste0("**Nieistotne** w obu wariantach: ", paste0(nist$scenariusz, " (p = ", f2(nist$p_bootstrap, 2), ")", collapse = ", "), ". Ich przedziały obejmują zero, więc nie da się nawet rozstrzygnąć znaku efektu. ") else "", if (nrow(gran) > 0) paste0("**Na granicy** (istotne tylko w jednym wariancie): ", paste0(gran$scenariusz, " (p = ", f2(gran$p_bootstrap, 3), " i ", f2(gran$p2, 3), ")", collapse = ", "), ".") else "")` Ujemny efekt lekarzy jest `r if (max(b("lekarze +20%")$p_bootstrap, b("lekarze +20%")$p2) < .05) "istotny w obu wariantach" else "istotny przy progach stałych, ale na granicy po uwzględnieniu niepewności progów"`
-(p = `r fpb(b("lekarze +20%")$p_bootstrap, 1000)` i `r f2(b("lekarze +20%")$p2, 2)`). To prawdopodobnie korelacja, a nie skutek:
+(p = `r fpb(b("lekarze +20%")$p_bootstrap, 1000)` i `r fpb(b("lekarze +20%")$p2, 200)`). To prawdopodobnie korelacja, a nie skutek:
 lepiej wyposażone w lekarzy są większe ośrodki powiatowe, które same tracą mieszkańców. Pakiet łączny jest `r pk <- b("pakiet łączny"); if (max(pk$p_bootstrap, pk$p2) < .05) "istotny w obu wariantach" else if (min(pk$p_bootstrap, pk$p2) < .05) "na granicy istotności" else "nieistotny"` (p = `r f2(pk$p_bootstrap, 3)`
 i `r f2(pk$p2, 3)`), a pakiet bez dostępności transportowej jest nieistotny
 (p = `r f2(b("pakiet bez dostępności")$p_bootstrap, 2)`). Pewny kierunek mają więc dźwignie istotne w obu wariantach,
@@ -1420,7 +1449,7 @@ przy kontroli struktury wieku. Nie oznaczają, że interwencja szkodzi.
 4. **ML a ekonometria:** na samych peryferiach (127 powiatów) żaden model drzewiasty, geograficzny
    (w tym XGBoost z cechami SDM) ani sieć neuronowa nie jest istotnie lepszy od FE (test Diebolda-Mariano
    z korektą Holma, 13 modeli). Istotnie lepsza jest tylko regresja regularyzowana (`r naj_ml`), która
-   dlatego generuje mapę przyszłości. Prognoza XGBoost daje niemal ten sam ranking powiatów
+   dlatego generuje mapę przyszłości`r if (t_ho$srednia_roznica > 0 && t_ho$p < .05) ", choć na odłożonych latach 2023–2024 była istotnie gorsza od FE (sekcja 4)" else ""`. Prognoza XGBoost daje niemal ten sam ranking powiatów
    (korelacja `r f2(pp_en$korelacja_spearmana_rankingow, 2)`). Na pełnym panelu 380 powiatów modele ML
    wyraźniej przewyższają FE: złożoność ML opłaca się dopiero przy większej próbie.
 5. **Liczy się sąsiedztwo:** testy LM odrzucają brak zależności przestrzennej, a test Walda wskazuje
@@ -1437,7 +1466,7 @@ przy kontroli struktury wieku. Nie oznaczają, że interwencja szkodzi.
      powinny mieć powiaty w spirali marginalizacji, skupione w pasie wschodnim.
    - **Dostępność transportowa:** inwestycje drogowe i kolejowe mają największy sens tam, gdzie wprowadzają
      powiat w zasięg ok. `r f2(nod$prog, 0)` km od dużego ośrodka. Poprawa dostępności powiatów
-     daleko poza tym zasięgiem daje w modelu mniejszy efekt.
+     daleko poza tym zasięgiem daje w modelu mniejszy efekt. `r bd <- b("dostępność: odległość −20%"); if (max(bd$p_bootstrap, bd$p2) >= .05) "Efekt dostępności jest jednak na granicy istotności (sekcja 8), więc tę rekomendację traktujemy jako kierunkową." else ""`
    - **Interwencje planować na poziomie subregionów, a nie pojedynczych powiatów.** Efekty dochodów
      i płac są w dużej części regionalne, a sąsiednie powiaty wymieniają się mieszkańcami. Wsparcie
      jednego powiatu może częściowo „przeciągać” ludność od sąsiadów, zamiast zatrzymywać ją w regionie.
@@ -1489,6 +1518,24 @@ Uzupełnienie tych danych (czas dojazdu z OSRM lub GTFS, UKE, BDL dla usług edu
 - Scenariusze pokazują zależności z danych, a nie skutki przyczynowe (np. ujemny „efekt” lekarzy).
 - Prognoza do 2030 r. zakłada, że cechy zmieniają się zgodnie z trendem z lat 2022–2024 i pozostają w zakresie
   danych. Nie uwzględnia nowych wstrząsów (migracyjnych, gospodarczych).
+
+### Zmiany metodologiczne w tej wersji
+
+Poniższe zmiany wprowadziliśmy z powodów metodologicznych, **zanim** zobaczyliśmy ich wpływ na wyniki,
+i zostawiliśmy je, choć część z nich pogarsza wynik modelu głównego. Wartości „przed” pochodzą z poprzedniej
+wersji raportu (po korekcie powiatów jednoimiennych).
+
+| Zmiana | Uzasadnienie | Wpływ na wyniki |
+|---|---|---|
+| Korekta powiatów jednoimiennych (sekcja 2) | dane 20 powiatów były uśrednione z danymi ich imienników | 14 powiatów zmieniło klasę, 3 ze 127 wymieniły się w próbie peryferyjnej |
+| Średnia historyczna zmiany ludności liczona od 2014 r. | w latach 2011–2013 brak salda migracji, więc nie da się tam wykryć artefaktów zmian granic | modele uczą się od 2015 r.; błąd elastic net nieco wyższy |
+| Dobór α i λ elastic net na średnim błędzie z 2–3 ostatnich lat uczących, α = 0 w siatce | wybór na jednym roku jest bardzo wrażliwy na wstrząsy roczne | RMSE elastic net 2019–2024: 1,985‰ przed, `r f2(ml$rmse_srednie[ml$model == "Elastic net"], 3)`‰ teraz; wyraźnie gorszy wynik w 2023 r. |
+| Przedziały prognozy z kalibracji według horyzontu zamiast ±q90 × √h | wcześniejszy wzór był przybliżeniem, a nowe przedziały są zmierzone tą samą procedurą co prognoza | szersze dla 2–4 lat, węższe dla 5–6 lat; ujawniony optymizm prognoz długoterminowych |
+| Nowe analizy wrażliwości: stałe predyktory, model bez cechy `rok` | sprawdzenie, czy prognoza nie wynika z założeń | prognoza i ranking praktycznie bez zmian |
+
+Łącznie średnia prognozowana zmiana ludności peryferii w latach 2025–2030 zmieniła się z −5,4% na
+−`r f2(-mean(ranking$skumulowana_zmiana_2025_2030_pct), 1)`%. Przewaga elastic net nad FE w latach 2019–2024 pozostała istotna,
+ale na odłożonych latach 2023–2024 elastic net `r if (t_ho$srednia_roznica > 0 && t_ho$p < .05) "jest teraz istotnie gorszy od FE" else if (t_ho$srednia_roznica > 0) "jest gorszy od FE (różnica nieistotna)" else "nadal ma niższy błąd niż FE"` (sekcja 4).
 
 ## 11. Reprodukcja
 

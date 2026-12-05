@@ -1,4 +1,4 @@
 "model_a","model_b","srednia_roznica","p","lat_lepszy"
-"Elastic net determinantów (bez dep_lag)","XGBoost determinantów (bez dep_lag)",-0.538478763390911,0.0771923069362029,2
-"Hybryda: elastic net + progi z ALE (XGBoost)","Elastic net determinantów (bez dep_lag)",-0.0233870070098639,0.866141111321405,3
-"Hybryda: elastic net + progi z ALE (XGBoost)","XGBoost determinantów (bez dep_lag)",-0.561865770400775,0.0270423374925019,2
+"Elastic net determinantów (bez dep_lag)","XGBoost determinantów (bez dep_lag)",0.0861149845011777,0.788682179700225,2
+"Hybryda: elastic net + progi z ALE (XGBoost)","Elastic net determinantów (bez dep_lag)",0.0220983504000364,0.814026437715674,3
+"Hybryda: elastic net + progi z ALE (XGBoost)","XGBoost determinantów (bez dep_lag)",0.108213334901214,0.70876294221176,2

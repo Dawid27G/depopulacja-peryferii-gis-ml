@@ -1,4 +1,4 @@
 "model","rmse_srednie","rmse_sd","lata_testowe"
-"Hybryda: elastic net + progi z ALE (XGBoost)",2.17954854695539,0.252329670257114,6
-"Elastic net determinantów (bez dep_lag)",2.18580711128491,0.242795469179154,6
 "XGBoost determinantów (bez dep_lag)",2.26581492219285,0.526997832307943,6
+"Elastic net determinantów (bez dep_lag)",2.31428996951123,0.338584900786318,6
+"Hybryda: elastic net + progi z ALE (XGBoost)",2.31682458934652,0.35647162262386,6

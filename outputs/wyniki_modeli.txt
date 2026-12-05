@@ -77,9 +77,9 @@ Strojenie XGBoost: wybrany wariant = wolniejszy | RMSE walidacji strojenia = 2.1
 === 7. XGBOOST: MODEL DETERMINANTÓW ===
 Model determinantów nie uzywa dep_lag ani salda migracji ani przyrostu naturalnego.
 model                          RMSE średnie (bez dep_lag)
-Hybryda: elastic net + progi z ALE (XGBoost)      2.1795
-Elastic net determinantów (bez dep_lag)      2.1858
 XGBoost determinantów (bez dep_lag)      2.2658
+Elastic net determinantów (bez dep_lag)      2.3143
+Hybryda: elastic net + progi z ALE (XGBoost)      2.3168
 
 === 8. PERMUTATION IMPORTANCE XGBOOST ===
 Delta RMSE jest liczona na testach 2019-2024 po przetasowaniu jednej cechy.
@@ -128,50 +128,50 @@ Model główny: elastic net (alpha = 0.5), najlepszy w teście odporności (sekc
 Prognoza rekurencyjna: predyktory wg trendu z lat 2022-2024 (w granicach zakresu obserwowanego).
 Porównanie z prognozą XGBoost:
                   model  q90 srednia_zmiana_2025_2030_pct min_zmiana_pct
-1  Elastic net (główna) 3.37                        -5.36          -9.96
+1  Elastic net (główna) 3.43                        -4.55          -7.97
 2 XGBoost (porównawcza) 4.05                        -5.13          -8.40
   max_zmiana_pct najnizsza_prognoza_roczna korelacja_spearmana_rankingow
-1          0.538                     -18.4                         0.969
-2          3.077                     -14.6                         0.969
+1        -0.0902                     -14.1                         0.975
+2         3.0772                     -14.6                         0.975
   wspolne_w_top20
-1              15
-2              15
-Przedziały 90%: +/- 3.37 promila x sqrt(horyzont), q90 z walidacji kroczącej.
+1              16
+2              16
+Przedziały 90%: +/- 3.43 promila x sqrt(horyzont), q90 z walidacji kroczącej.
 Liczba powiatów: 127 | lata prognozy: 2025-2030
-   rok srednia   min   max
-1 2025   -7.84 -16.2  2.96
-2 2026   -8.38 -16.6  2.05
-3 2027   -8.90 -17.2  1.05
-4 2028   -9.43 -17.6  0.37
-5 2029   -9.96 -18.0 -0.25
-6 2030  -10.49 -18.4 -0.80
-Średnia skumulowana zmiana ludności 2025-2030: -5.36%
+   rok srednia   min    max
+1 2025   -7.18 -14.1  2.134
+2 2026   -7.43 -13.9  1.006
+3 2027   -7.61 -13.7 -0.139
+4 2028   -7.85 -13.6 -0.757
+5 2029   -8.09 -13.6 -1.288
+6 2030   -8.34 -13.6 -1.695
+Średnia skumulowana zmiana ludności 2025-2030: -4.55%
 
 === 15. RANKING RYZYKA DEPOPULACJI DO 2030 ===
 Ranking rosnąco według skumulowanej zmiany ludności 2025-2030 (%).
 Powiatów w rankingu: 127
    ranking_ryzyka        nazwa_powiatu skumulowana_zmiana_2025_2030_pct
-1               1     powiat hajnowski                            -9.96
-2               2 powiat hrubieszowski                            -9.24
-3               3   powiat siemiatycki                            -8.51
-4               4 powiat krasnostawski                            -8.18
-5               5      powiat sokólski                            -8.17
-6               6    powiat kętrzyński                            -8.04
-7               7   powiat bartoszycki                            -7.89
-8               8       powiat konecki                            -7.85
-9               9   powiat tomaszowski                            -7.75
-10             10     powiat opatowski                            -7.74
+1               1     powiat hajnowski                            -7.97
+2               2 powiat hrubieszowski                            -7.60
+3               3   powiat siemiatycki                            -6.84
+4               4 powiat krasnostawski                            -6.84
+5               5    powiat kętrzyński                            -6.69
+6               6       powiat konecki                            -6.63
+7               7      powiat sokólski                            -6.58
+8               8   powiat bartoszycki                            -6.45
+9               9   powiat tomaszowski                            -6.39
+10             10     powiat opatowski                            -6.35
    prognoza_2030
-1          -18.4
-2          -17.2
-3          -16.4
-4          -15.4
-5          -15.5
-6          -15.1
-7          -14.9
-8          -14.8
-9          -14.7
-10         -14.8
+1          -13.6
+2          -13.2
+3          -12.3
+4          -12.0
+5          -11.7
+6          -11.7
+7          -11.6
+8          -11.4
+9          -11.3
+10         -11.3
 
 === 15a. SCENARIUSZE INTERWENCJI (model determinantów, bez dep_lag) ===
 Efekt = różnica prognozowanej rocznej zmiany ludności [promile]; >0 = mniejsza depopulacja.
@@ -201,10 +201,10 @@ Symulacja na modelu predykcyjnym - nie jest oszacowaniem efektu przyczynowego.
 
 === 15b. PORÓWNANIE KLAS (wszystkie 380 powiatów) ===
 Walidacja krocząca 2019-2024 na pełnym panelu, RMSE według klas:
-           klasa XGBoost poprzedni rok Elastic net FE panelowy
-1    peryferyjne    2.29          2.42        2.43        2.49
-2 polperyferyjne    2.11          2.19        2.18        2.34
-3      rdzeniowe    2.71          2.57        2.72        2.84
+           klasa XGBoost Elastic net poprzedni rok FE panelowy
+1    peryferyjne    2.29        2.42          2.42        2.49
+2 polperyferyjne    2.11        2.21          2.19        2.34
+3      rdzeniowe    2.71        2.67          2.57        2.84
 Prognoza 2025-2030 według klas:
            klasa powiaty srednia_zmiana_2025_2030_pct
 1    peryferyjne     127                        -5.06
@@ -219,35 +219,35 @@ Prognoza 2025-2030 według klas:
 DM = panelowy test Diebolda-Mariano vs FE (śr. różnica kwadratów błędów; <0 = lepszy od FE).
 dm_p_holm = p po korekcie Holma na wielokrotne porównania (10 modeli vs FE).
                                 model rmse_srednie rmse_sd lat_lepszy_od_FE
-1                         Elastic net         1.99   0.367                4
-2  Elastic net + cechy SDM (W·X, W·y)         2.05   0.396                4
-3  Hybryda: elastic net + progi z ALE         2.06   0.433                3
-4           Ensemble (FE + XGBoost)/2         2.14   0.606                4
-5          Geographical Random Forest         2.17   0.595                5
-6           XGBoost + średnia powiatu         2.20   0.741                2
-7      XGBoost + cechy SDM (W·X, W·y)         2.21   0.712                2
-8                  Sieć neuronowa MLP         2.21   0.417                4
-9                         FE panelowy         2.21   0.486                0
-10        XGBoost within (hybryda FE)         2.21   0.810                2
-11 XGBoost dostrojony (random search)         2.22   0.678                3
-12                      Random Forest         2.28   0.644                2
+1                         Elastic net         2.07   0.354                4
+2  Hybryda: elastic net + progi z ALE         2.08   0.347                4
+3           Ensemble (FE + XGBoost)/2         2.15   0.611                4
+4          Geographical Random Forest         2.16   0.588                5
+5                       Random Forest         2.17   0.598                4
+6      XGBoost + cechy SDM (W·X, W·y)         2.21   0.741                3
+7                         FE panelowy         2.21   0.486                0
+8         XGBoost within (hybryda FE)         2.21   0.810                2
+9  XGBoost dostrojony (random search)         2.22   0.678                3
+10          XGBoost + średnia powiatu         2.23   0.756                2
+11                 Sieć neuronowa MLP         2.23   0.411                4
+12 Elastic net + cechy SDM (W·X, W·y)         2.26   0.633                3
 13                            XGBoost         2.29   0.719                2
 14                      poprzedni rok         2.34   0.694                1
    dm_srednia_roznica     dm_p dm_p_holm
-1             -1.0283 9.44e-08  1.23e-06
-2             -0.7572 5.66e-05  6.79e-04
-3             -0.7013 8.05e-05  8.85e-04
-4             -0.2012 1.13e-02  7.88e-02
-5             -0.0959 5.22e-01  1.00e+00
-6              0.2119 1.42e-01  6.08e-01
-7              0.2156 1.22e-01  6.08e-01
-8             -0.0598 6.89e-01  1.00e+00
-9                  NA       NA        NA
-10             0.3525 1.82e-02  1.09e-01
-11             0.2373 2.02e-01  6.08e-01
-12             0.4803 1.43e-03  1.29e-02
-13             0.6150 1.19e-03  1.19e-02
-14             0.7896 4.38e-03  3.50e-02
+1             -0.6898 1.15e-07  1.49e-06
+2             -0.6538 3.18e-07  3.81e-06
+3             -0.1511 7.28e-02  4.37e-01
+4             -0.1408 3.57e-01  1.00e+00
+5             -0.0692 6.46e-01  1.00e+00
+6              0.2493 1.05e-01  5.24e-01
+7                  NA       NA        NA
+8              0.3525 1.82e-02  1.46e-01
+9              0.2373 2.02e-01  8.07e-01
+10             0.3612 2.26e-02  1.58e-01
+11             0.0536 7.26e-01  1.00e+00
+12             0.3661 3.11e-03  3.11e-02
+13             0.6150 1.19e-03  1.31e-02
+14             0.7896 4.38e-03  3.94e-02
 
 === 15d. EKONOMETRIA PRZESTRZENNA (380 powiatów, sąsiedztwo graniczne) ===
 Powiatów w zbalansowanym panelu: 380 | średnio sąsiadów: 5.28
@@ -383,7 +383,7 @@ zakres_efektu = rozpiętość krzywej ALE [promile]; r2_liniowe < 0,9 = wyraźna
 
 === 15g. WALIDACJA PRZESTRZENNO-CZASOWA (10 bloków przestrzennych) ===
           model losowy (obserwacje) przestrzenno-czasowy przestrzenny blokowy
-1   Elastic net                1.95                 2.13                 1.96
+1   Elastic net                2.20                 2.09                 2.23
 2  OLS (pooled)                1.74                 2.07                 1.78
 3       XGBoost                1.75                 2.42                 1.83
 4 poprzedni rok                2.33                 2.42                 2.33

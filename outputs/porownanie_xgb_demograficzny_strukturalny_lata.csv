@@ -1,16 +1,16 @@
 "rok","model","rmse","n_test"
 2019,"XGBoost determinantów (bez dep_lag)",2.2227208722632,127
-2019,"Elastic net determinantów (bez dep_lag)",2.6594590049842,127
-2019,"Hybryda: elastic net + progi z ALE (XGBoost)",2.65939721713568,127
+2019,"Elastic net determinantów (bez dep_lag)",2.64765924615474,127
+2019,"Hybryda: elastic net + progi z ALE (XGBoost)",2.63578531926221,127
 2020,"XGBoost determinantów (bez dep_lag)",1.86287888457629,127
-2020,"Elastic net determinantów (bez dep_lag)",2.15997496840228,127
-2020,"Hybryda: elastic net + progi z ALE (XGBoost)",1.99771864940141,127
+2020,"Elastic net determinantów (bez dep_lag)",2.19764631526151,127
+2020,"Hybryda: elastic net + progi z ALE (XGBoost)",2.17610180722196,127
 2021,"XGBoost determinantów (bez dep_lag)",2.92522428825083,127
-2021,"Elastic net determinantów (bez dep_lag)",2.07270323613695,127
-2021,"Hybryda: elastic net + progi z ALE (XGBoost)",2.2015740052072,127
+2021,"Elastic net determinantów (bez dep_lag)",2.81921601601537,127
+2021,"Hybryda: elastic net + progi z ALE (XGBoost)",2.87534267651092,127
 2022,"XGBoost determinantów (bez dep_lag)",2.91321530050834,127
-2022,"Elastic net determinantów (bez dep_lag)",1.9683427649934,127
-2022,"Hybryda: elastic net + progi z ALE (XGBoost)",2.01964521756472,127
+2022,"Elastic net determinantów (bez dep_lag)",1.96685554644315,127
+2022,"Hybryda: elastic net + progi z ALE (XGBoost)",2.01476154066068,127
 2023,"XGBoost determinantów (bez dep_lag)",1.83578429081604,127
 2023,"Elastic net determinantów (bez dep_lag)",2.16444791476851,127
 2023,"Hybryda: elastic net + progi z ALE (XGBoost)",2.18936053280528,127

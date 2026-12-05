@@ -16,20 +16,21 @@ powiatów peryferyjnych do 2030 r. i co mogłoby ten proces spowolnić?
 
 ## Główne wyniki
 
-- **Prognoza:** powiaty peryferyjne (127 z 380) stracą do 2030 r. średnio ok. **5,4%** mieszkańców.
-  Najbardziej zagrożone są powiaty hajnowski, hrubieszowski, siemiatycki, sokólski i krasnostawski, głównie
-  wzdłuż wschodniej granicy.
+- **Prognoza:** powiaty peryferyjne (127 z 380) stracą do 2030 r. średnio ok. **4,6%** mieszkańców.
+  Najbardziej zagrożone są powiaty hajnowski, hrubieszowski, siemiatycki, krasnostawski i kętrzyński, głównie
+  wzdłuż wschodniej granicy. Wynik nie zależy od założenia o trendzie cech ani od cechy czasu (analizy wrażliwości
+  w raporcie). Prognozy długoterminowe z przeszłości bywały zbyt optymistyczne, co raport opisuje przy przedziałach.
 - **Wybór modelu:** spośród 13 modeli porównanych w walidacji kroczącej 2019–2024 najniższy średni błąd ma
   **elastic net**. Jest istotnie lepszy od panelowego modelu efektów stałych (test Diebolda-Mariano z korektą
   Holma). XGBoost, Random Forest, sieć neuronowa i modele geograficzne nie są lepsze nawet po strojeniu.
   Między czołowymi modelami różnice są jednak mniejsze niż wpływ wstrząsów rocznych (COVID, uchodźcy),
-  więc przy 6 latach testowych nie da się ich wiarygodnie uszeregować (test wyboru zagnieżdżonego
-  i na odłożonych latach 2023–2024 w raporcie).
+  więc przy 6 latach testowych nie da się ich wiarygodnie uszeregować. Na odłożonych latach 2023–2024
+  elastic net był istotnie gorszy od FE, głównie przez słaby rok 2023 (szczegóły w raporcie).
 - **Czynniki:** największy efekt ma **starzenie się ludności**. Działa progowo: najsilniej do ok. 19% osób 65+.
   Liczy się też odległość od miasta wojewódzkiego (do ok. 41 km), bezrobocie i gęstość zaludnienia.
-- **Scenariusze:** spadek bezrobocia o 2 pp i skrócenie dystansu do miasta wojewódzkiego o 20% to dźwignie
-  o istotnym efekcie (bootstrap blokowy po powiatach). Pakiet interwencji hamuje depopulację o ok. 0,4‰ rocznie,
-  ale jej nie odwraca.
+- **Scenariusze:** pakiet interwencji hamuje depopulację o ok. 0,4‰ rocznie (istotnie w bootstrapie blokowym
+  po powiatach), ale jej nie odwraca. Spadek bezrobocia o 2 pp i skrócenie dystansu do miasta wojewódzkiego o 20%
+  są istotne przy progach stałych, a na granicy istotności (p ≈ 0,06) po uwzględnieniu niepewności progów.
 
 Pełny opis metod, testów i ograniczeń jest w raporcie.
 
@@ -37,7 +38,7 @@ Pełny opis metod, testów i ograniczeń jest w raporcie.
 
 | Pytanie | Model |
 |---|---|
-| Jak zmieni się ludność do 2030 r.? | elastic net z doborem α i λ w czasie (walidacja ex ante) |
+| Jak zmieni się ludność do 2030 r.? | elastic net z doborem α i λ w czasie (walidacja ex ante), przedziały z kalibracji według horyzontu |
 | Jakie czynniki i w którą stronę? | pooled OLS, panel FE, przestrzenny model Durbina (SDM) |
 | Gdzie są progi i nieliniowości? | XGBoost + krzywe ALE |
 | Czy mechanizm różni się w przestrzeni? | GW-XGBoost (lokalne SHAP, testy permutacyjne z FDR) |

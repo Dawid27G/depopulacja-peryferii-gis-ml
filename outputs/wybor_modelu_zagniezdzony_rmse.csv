@@ -1,16 +1,16 @@
 "model","rmse"
-"Elastic net",1.9563478581632
-"Elastic net + cechy SDM (W·X, W·y)",2.03163164796994
-"Hybryda: elastic net + progi z ALE",2.03637931534599
-"Procedura: wybór zagnieżdżony",2.14270841495275
-"Ensemble (FE + XGBoost)/2",2.17037975532832
-"Geographical Random Forest",2.18046569516451
+"Elastic net",2.07645026301575
+"Hybryda: elastic net + progi z ALE",2.08803738643247
+"Geographical Random Forest",2.17937532133745
+"Random Forest",2.18845480533061
+"Ensemble (FE + XGBoost)/2",2.18985130221632
 "FE panelowy",2.22726737319671
-"XGBoost + średnia powiatu",2.23238092605902
-"XGBoost + cechy SDM (W·X, W·y)",2.24753230880644
+"XGBoost + cechy SDM (W·X, W·y)",2.2528485223759
 "XGBoost dostrojony (random search)",2.26366328180981
-"Sieć neuronowa MLP",2.27283787923166
+"XGBoost + średnia powiatu",2.2768112952504
 "XGBoost within (hybryda FE)",2.29839199013511
-"Random Forest",2.30547361076875
+"Sieć neuronowa MLP",2.30376766674322
+"Elastic net + cechy SDM (W·X, W·y)",2.31519705076357
 "XGBoost",2.36743715977275
 "poprzedni rok",2.37096669312287
+"Procedura: wybór zagnieżdżony",2.40757545269683

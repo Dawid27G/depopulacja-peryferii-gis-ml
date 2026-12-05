@@ -1,0 +1,3 @@
+"wariant","srednia_zmiana_2025_2030_pct","min_zmiana_pct","max_zmiana_pct","korelacja_spearmana_rankingow","wspolne_w_top20"
+"trend z lat 2022-2024 (główny)",-4.55118430832145,-7.96849597880117,-0.0902181219103126,0.999595753655793,20
+"stałe predyktory (poziom 2024)",-4.35764027477655,-7.96849597880117,0.0299943183994511,0.999595753655793,20
