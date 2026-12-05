@@ -14,6 +14,10 @@
 #                     "xgboost","leaflet","htmlwidgets","sf"))
 # =============================================================================
 
+# Przełącznik: TRUE = uruchomienie pliku (Rscript, Source, Command+A) liczy całą
+# analizę (ok. 50 min). FALSE = tylko definiuje funkcje, np. do nauki krok po kroku.
+URUCHOM_ANALIZE <- TRUE
+
 # Brakujące pakiety instalujemy automatycznie (lista jak w PAKIETY_R.txt).
 POTRZEBNE_PAKIETY <- c("dplyr", "fixest", "ggplot2", "glmnet", "htmltools", "htmlwidgets",
                        "jsonlite", "knitr", "leaflet", "nnet", "plm", "plotly", "ranger",
@@ -4142,6 +4146,5 @@ main <- function() {
   close(con)
 }
 
-# Uruchamiamy analizę przy Rscript, przy Source w RStudio i przy zaznaczeniu
-# całości (Command+A, Command+Enter).
-if (sys.nframe() == 0 || interactive()) main()
+# Pełna analiza (ok. 50 min) startuje tylko przy URUCHOM_ANALIZE <- TRUE (góra pliku).
+if (URUCHOM_ANALIZE) main()
